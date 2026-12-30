@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mesen-nes": {
+      "command": "${workspaceFolder}/.tools/mesen2-mcp/MesenMcpHost.exe",
+      "args": ["--mcp-results-dir=${workspaceFolder}/.tools/mesen-results"]
+    }
+  }
+}
