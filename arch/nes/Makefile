@@ -12,6 +12,8 @@
 
 MAPPER ?= fme7
 PRGRAM ?= 512
+GECKOS_PRGROM ?= 64
+FSROM_BANKS = $(shell echo $$(( $(GECKOS_PRGROM) / 8 - 4 )))
 TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
 HWTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
@@ -58,6 +60,9 @@ $(BUILD):
 $(BUILD)/header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
 	$(XA) -o $@ $<
 
+$(BUILD)/geckos-header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
+	$(XA) -DPRGROM=$(GECKOS_PRGROM) -o $@ $<
+
 $(BUILD)/font.chr: font.a65 tools/mkchr.py Makefile | $(BUILD)
 	$(XA) -o $(BUILD)/font.bin $<
 	python3 tools/mkchr.py $(BUILD)/font.bin $@
@@ -92,18 +97,24 @@ $(BUILD)/romfs/ls: ../../apps/file/ls.a65 ../../apps/common.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/cat: ../../apps/filter/cat.a65 ../../apps/filter/loop.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../apps/filter && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 cat.a65 -o $(abspath $@))
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat
+$(BUILD)/romfs/ps: ../../sysapps/ps.a65 | $(BUILD)/romfs
+	(cd ../../sysapps && xa -XCA65 -I../arch/nes/include -I../include -I.. -R -LLIB6502 -LOSA2KERNEL ps.a65 -o $(abspath $@))
 
-$(BUILD)/fsrom_data.i65: $(ROMFS_FILES) tools/mkfsrom.py | $(BUILD)
-	python3 tools/mkfsrom.py -o $@ $(ROMFS_FILES)
+$(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
+	(cd ../../apps/lsh && xa -XCA65 -I../../arch/nes/include -I../../include -I../.. -R -LOSA2KERNEL -LLIB6502 lsh.a65 -o $(abspath $@))
+
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh
+
+$(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
+	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)
 
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb $(RAMSTART) -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
 	reloc65 -xt -o $@ $(BUILD)/$*.o65
 
 # The data of the shells and fsrom is behind the library data in their RAM banks
-$(BUILD)/geckos.bin: geckos.a65 $(BUILD)/fsrom_data.i65 $(KSOURCES) Makefile | $(BUILD)
-	$(XA) -I$(BUILD) -R -bt 32768 -bz 64 -bd 25344 -o $(BUILD)/geckos.o65 -l $(BUILD)/geckos.lab $<
+$(BUILD)/geckos.bin: geckos.a65 $(KSOURCES) Makefile | $(BUILD)
+	$(XA) -R -bt 32768 -bz 64 -bd 25344 -o $(BUILD)/geckos.o65 -l $(BUILD)/geckos.lab $<
 	reloc65 -xt -o $@ $(BUILD)/geckos.o65
 
 define check_size
@@ -115,7 +126,12 @@ $(HWTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/banks.
 	cat $(BUILD)/header.bin $(BUILD)/banks.bin $(BUILD)/$*.bin $(BUILD)/font.chr > $@
 	$(check_size)
 
-$(BUILD)/geckos.nes $(LIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
+$(BUILD)/geckos.nes: $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
+	python3 tools/lab2mlb.py -o $(BUILD)/geckos.mlb 0-2:$(BUILD)/geckos.lab 2:$(BUILD)/librom.lab $$(( $(GECKOS_PRGROM) / 8 - 1 )):$(BUILD)/kernrom.lab
+	cat $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
+	@test "$$(stat -c %s $@)" = "$$(( 16 + $(GECKOS_PRGROM) * 1024 + 8192 ))" || { echo "$@: wrong size"; rm -f $@; exit 1; }
+
+$(LIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
 	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 2:$(BUILD)/librom.lab 3:$(BUILD)/kernrom.lab
 	cat $(BUILD)/header.bin $(BUILD)/$*.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 	$(check_size)
