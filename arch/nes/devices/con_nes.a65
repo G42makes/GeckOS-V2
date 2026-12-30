@@ -30,6 +30,7 @@
 #define	TRIGBELL
 #define	DO_IRQ
 #define	BELLIRQ		jsr con_update	/* end of the timer routine */
+#define	CON_PALETTE			/* TC_PALETTE: con_palbg, con_paltxt */
 #define	SWITCHKEY	3		/* F8, see kbd_map in keyboard.a65: */
 #define	SWITCHNOSHIFT			/* next screen, with shift line mode,
 					   with control close the screen */
@@ -52,6 +53,8 @@ conrow	.byt 0			; row that was sent last
 contodo	.byt 0			; number of rows that have to be sent
 conlen	.byt 0			; bytes in conbuf; NMI sets it to 0 when done
 oldnmi	.word 0
+conpal	.byt 0,0		; new colors: background, text
+conpalnew .byt 0		; not 0 if the NMI has to set them
 
 	.bss
 conbuf	.dsb BUFROW*BUFROWS
@@ -111,6 +114,32 @@ vblank	bit PPUSTATUS
 setact	lda #CON_ROWS
 	sta contodo
 	rts
+
+/*
+ * The two parameters of TC_PALETTE in AC, first the background and then the text.
+ * Both screens use the same colors. Keeps XR.
+ */
+con_palbg .(
+	jsr palcol
+	sta conpal
+	rts
+	.)
+
+con_paltxt .(
+	jsr palcol
+	sta conpal+1
+	lda #1
+	sta conpalnew
+	rts
+	.)
+
+palcol	.(
+	and #$3f
+	cmp #$0d		; some TVs lose the picture with it
+	bne ok
+	lda #$0f
+ok	rts
+	.)
 
 /*
  * Key for the visible screen, called in each timer tick. Returns C=1 if there
@@ -209,12 +238,31 @@ copy	lda (conptr),y
 con_nmi	.(
 	pha
 	lda conlen
-	beq end
-	txa
+	ora conpalnew
+	bne work
+	pla
+	jmp (oldnmi)
+
+work	txa
 	pha
 	tya
 	pha
-	ldx #0
+	lda conpalnew
+	beq rows
+	lda #$3f		; background palette 0
+	sta PPUADDR
+	lda #0
+	sta PPUADDR
+	sta conpalnew
+	lda conpal
+	sta PPUDATA
+	lda conpal+1
+	sta PPUDATA
+	sta PPUDATA
+	sta PPUDATA
+rows	ldx #0
+	cpx conlen
+	beq done
 nextrow	lda conbuf,x
 	sta PPUADDR
 	lda conbuf+1,x
@@ -247,7 +295,7 @@ copy	lda conbuf+2,x
 	cpx conlen
 	bne nextrow
 
-	lda #%10000000		; writing to the PPU changed the position
+done	lda #%10000000		; writing to the PPU changed the position
 	sta PPUCTRL
 	lda #0
 	sta PPUSCROLL
@@ -257,7 +305,7 @@ copy	lda conbuf+2,x
 	tay
 	pla
 	tax
-end	pla
+	pla
 	jmp (oldnmi)
 	.)
 

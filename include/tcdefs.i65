@@ -58,6 +58,10 @@ TC_ATTR		=$92		; next byte is attribute for display
 
 TC_FGCOL	=$93		; next byte is foreground colour
 
+TC_PALETTE	=$94		; next bytes are background and text colour of all
+				; consoles, as numbers of the video hardware
+				; (opt. dep. on console)
+
 TC_HELP   	=$9c		; C128 HELP key
 TC_ALT    	=$9d		; C128 ALT key
 TC_NOSCRL 	=$9e		; C128 NO SCROLL key

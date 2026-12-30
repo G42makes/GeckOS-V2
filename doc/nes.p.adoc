@@ -7,7 +7,7 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a read-only file system in the cartridge ROM (`fsrom`,
-drive `a:`) that holds `readme`, `ls`, `cat`, `ps` and `lsh`. There are test ROMs that
+drive `a:`) that holds `readme`, `ls`, `cat`, `ps`, `lsh` and `color`. There are test ROMs that
 run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
@@ -301,7 +301,24 @@ A completely new screen takes about ten timer ticks, 0.2 seconds.
 The size is in _arch/nes/config.i65_, the driver is _arch/nes/devices/con_nes.a65_.
 
 === Changing the colors
-The text is amber on black. To change that, edit these lines in
+The text is amber on black after the start. The program `color` changes that at once,
+until the next reset:
+
+[cols="1,3"]
+|===
+| color | list the names of the colors
+| color green | use a color by its name
+| color 2a | the same, with the number of the color in hex
+| color 30 01 | text and background, white on blue
+|===
+
+Without a background it is black. Both consoles always have the same colors. If nothing
+can be read any more, as with `color 0e`, type `color amber` or reset.
+
+Programs can print `TC_PALETTE`, followed by the numbers of the background and the text
+color. The source of `color` is _arch/nes/romfs/color.a65_.
+
+To change the colors that are used after the start, edit these lines in
 _arch/nes/config.i65_ and build again. The test ROMs use the same colors.
 
 ----
@@ -309,26 +326,29 @@ _arch/nes/config.i65_ and build again. The test ROMs use the same colors.
 #define	CON_TXTCOL	$27
 ----
 
-The values are color numbers of the PPU. These are good for text on black:
+The values are color numbers of the PPU. These are good for text on black, with their
+names for `color`:
 
-[cols="1,3"]
+[cols="1,1,3"]
 |===
-| $27 | amber (default)
-| $28 | yellow, a bit olive
-| $37 | pale orange
-| $2a | green
-| $3a | light green
-| $2c | cyan
-| $30 | white
-| $10 | light gray
+| $27 | amber | amber (default)
+| $28 | yellow | yellow, a bit olive
+| $37 | orange | pale orange
+| $2a | green | green
+| $3a | lime | light green
+| $2c | cyan | cyan
+| $30 | white | white
+| $10 | gray | light gray
 |===
+
+The name `blue` is white text ($30) on a blue background ($01).
 
 Backgrounds are $0f (black) or a dark color such as $01 (blue). Do not use $0d, some
 TVs lose the picture with it. The exact shades depend on the TV, or on the palette of
 the emulator: amber is #EA9E22 in Mesen.
 
-There is one text color for the whole screen. The color codes of
-_include/tcdefs.i65_ have no effect. A program can use reverse text to highlight
+There is one text color for the whole screen. `TC_FGCOL` of
+_include/tcdefs.i65_ has no effect. A program can use reverse text to highlight
 something.
 
 == KEYBOARD
@@ -358,11 +378,17 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
   killed stays unused until the next reset.
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
 | DIR, TYPE readme | list files on drive `a:`, or print a file
-| ls, cat readme, ps, lsh | run the `lib6502` programs from the ROM file system. Note
+| ls, cat readme, ps, lsh, color | run the `lib6502` programs from the ROM file system. Note
   that `ls -l` prints garbled sizes because `apps/common.a65` uses 6502 BCD mode, which
   the NES 2A03 CPU does not implement.
 | LOGOFF | start the shell again
 |===
+
+A ` ?` after the command means that it failed, or that there is no such program.
+`ls | cat` sends the output of one program to another. It needs a space before the
+`|` and 64 KB of RAM, as both programs need a task. `lsh` has no pipes.
+In `lsh`, `exit` ends the shell. `logoff` is not a command there and gives
+`FILE NOT FOUND`.
 
 Commands that write to the file system fail, as drive `a:` is read-only.
 
@@ -436,6 +462,10 @@ upstream pull requests:
   - `libmem.a65`: `realloc` did not merge the old block with a free block before it
     (with a new test case in _tests/lib6502/mem_).
   - `libexec.a65`: `doload` declared `cp .word` without a value.
+* `3eecf94` -- `sysapps/mon/shdir.a65`: the shell ignored errors when starting a program. It printed
+  nothing if there is no such program, and waited forever if no task was free.
+* `3eecf94` -- `sysapps/mon/shdir.a65`: a space after `|` was taken as an empty program name, so
+  `ls | cat` did not work, only `ls |cat`.
 * Not fixed yet: `apps/common.a65` uses 6502 BCD mode (`sed`) in `long2bcd`, which the
   NES 2A03 CPU does not implement (visible in `ls -l`).
 
