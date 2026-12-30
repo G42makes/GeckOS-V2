@@ -5,7 +5,7 @@
  *
  *	$0000-$003f	zero page of the kernel (from $08)
  *	$0040-$00ff	zero page of the programs
- *	$0100-$01ff	stacks of the threads, then the system stack
+ *	$0100-$01ff	stack of the running thread, then the system stack
  *	$0200-$02ff	PCBUF
  *	$0300-$04bf	kernel .data
  *	$04c0-$077f	kernel .bss
@@ -17,7 +17,7 @@
 #define	ROM
 #define	NOMMU
 #undef	CMOSCPU
-#undef	STACKCOPY
+#define	STACKCOPY
 #define	NMIDEV
 #undef	NMIRESET
 

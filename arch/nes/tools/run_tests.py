@@ -169,32 +169,29 @@ def drive_kkbd(emu):
     return "two screens"
 
 
-STACKFILL, STACKSIZE, THREADS = 0xA7, 40, 5     # ktests/ktestlib.i65 and config.i65
+STACKFILL, STACKSIZE = 0xA7, 128    # ktests/ktestlib.i65 and config.i65
 
 
 def fill_stacks(emu):
-    """Fills what is free of the stacks while the system runs, see free_stacks."""
+    """Fills what is free of the stack page while the system runs, see free_stacks."""
     current = emu.call("get_emulator_state")["cpu"]["SP"]
-    table = read_label(emu, "threadTab", 8 * THREADS)       # TH_* in kernel/env.a65
-    stacks = {f"thread {n}": (n * STACKSIZE, (n + 1) * STACKSIZE, table[8 * n + 2])
-              for n in range(THREADS) if table[8 * n]}
-    stacks["system"] = (THREADS * STACKSIZE, 256, read_label(emu, "SSP")[0])
-    for start, end, pointer in stacks.values():
-        if start <= current < end:
-            pointer = current
+    thread = read_label(emu, "actThread")[0]
+    saved = read_label(emu, "threadTab", 8 * 5)[thread + 2]     # TH_SP in kernel/env.a65
+    in_kernel = current >= STACKSIZE
+    for start, pointer in ((0, saved if in_kernel else current),
+                           (STACKSIZE, current if in_kernel else read_label(emu, "SSP")[0])):
         emu.call("write_memory", type="nesInternalRam", address=0x100 + start,
                  data=[STACKFILL] * (pointer + 1 - start))
-    return {name: stack[0] for name, stack in stacks.items()}
 
 
-def free_stacks(emu, stacks):
-    """How much of the stacks was not used since fill_stacks."""
+def free_stacks(emu):
+    """How much of the stack page was never used since it was filled."""
     page = emu.call("read_memory", address=0x100, length=256, type="nesInternalRam",
                     format="bytes")["bytes"]
-    free = {name: next(n for n, byte in enumerate(page[start:]) if byte != STACKFILL)
-            for name, start in stacks.items()}
-    text = "free stack: " + ", ".join(f"{name} {n}" for name, n in free.items())
-    if min(free.values()) == 0:
+    threads, system = (next((n for n, byte in enumerate(part) if byte != STACKFILL), len(part))
+                       for part in (page[:STACKSIZE], page[STACKSIZE:]))
+    text = f"free stack: threads {threads}, system {system}"
+    if min(threads, system) == 0:
         raise TestFailure("stack overflow, " + text)
     return ", " + text
 
@@ -205,10 +202,10 @@ FILE_COMMANDS = ["dir", "type x", "del x", "chkdsk", "rename x y", "b x", "copyc
 
 def run_geckos(emu, rom):
     """Types commands into the shells of geckos.nes."""
-    # nothing may depend on RAM that happens to be zero; the first 1K of the
-    # RAM banks of the two shells has all of their data
+    # nothing may depend on RAM that happens to be zero; the first 2K of the
+    # RAM banks of the two shells has their stacks and all of their data
     for bank in range(min(2, ram_size(rom) // 8192)):
-        emu.call("write_memory", type="nesWorkRam", address=bank * 8192, data=[0xA5] * 1024)
+        emu.call("write_memory", type="nesWorkRam", address=bank * 8192, data=[0xA5] * 2048)
     keyboard = Keyboard(emu)
     title = ["SHELL V1.3", "(C) 1990-97 BY A.FACHAT"]
 
@@ -239,7 +236,7 @@ def run_geckos(emu, rom):
             raise TestFailure(f"wrong task is active: {rows}")
 
     expect(None, *title)
-    stacks = fill_stacks(emu)
+    fill_stacks(emu)
     if "HELP" not in " ".join(output("help")[1:]).replace(" ", ""):
         raise TestFailure("help prints no list of commands")
     tasks(0)
@@ -269,7 +266,7 @@ def run_geckos(emu, rom):
     tasks(1)
     keyboard.press("f8")
     tasks(0)
-    return "two shells" + free_stacks(emu, stacks)
+    return "two shells" + free_stacks(emu)
 
 
 # ROMs that need input while they run
@@ -294,22 +291,10 @@ def stack_use(emu, rom):
     with open(os.path.splitext(rom)[0] + ".mlb") as f:
         if ":stackinfo\n" not in f.read():
             return ""
-    fill, threads, size = read_label(emu, "stackinfo", 3)
-    page = emu.call("read_memory", address=0x100, length=256, type="nesInternalRam",
-                    format="bytes")["bytes"]
-
-    def free(stack):
-        return next((n for n, byte in enumerate(stack) if byte != fill), len(stack))
-
-    system = free(page[threads * size:])
-    # three bytes at the end of a thread that never ran are not filled
-    used = [free(page[n * size:(n + 1) * size]) for n in range(threads)]
-    used = [n for n in used if n != size - 3]
-    text = f"free stack: threads {' '.join(map(str, used))}, system {system}"
-    if min(used + [system]) == 0:
-        raise TestFailure("stack overflow, " + text)
-    return ", " + text
-
+    fill, size = read_label(emu, "stackinfo", 2)
+    if (fill, size) != (STACKFILL, STACKSIZE):
+        raise TestFailure("the stack sizes of the test do not match")
+    return free_stacks(emu)
 
 CON_TOP, CON_ROWS, CON_COLS = 1, 28, 32     # config.i65
 

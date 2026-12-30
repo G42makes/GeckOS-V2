@@ -1,0 +1,143 @@
+/*
+ * All threads use the same part of the stack page, and the kernel saves it when
+ * it switches between them. As many threads as possible keep DEPTH bytes on
+ * their stacks and check them, some in the same task and some in others. The
+ * first one also gets signals meanwhile, from the tasks that end.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kstack")
+	PROGRAMS_END
+
+#include "forklib.i65"
+
+t_name	.asc "kstack",0
+
+#define	DEPTH	96			/* more than the 40 bytes that each
+					   thread had without saving them */
+#if RUNTASKS < MAXNTHREADS
+#define	CHILDREN	(RUNTASKS-1)
+#else
+#define	CHILDREN	(MAXNTHREADS-2)	/* two threads are in the first task */
+#endif
+
+	.data
+number	.dsb 1			; of the threads that have started
+signals	.dsb 1
+ended	.dsb 1			; the second thread of this task
+	.text
+
+test	.(
+	lda #0
+	sta number
+	sta signals
+	sta ended
+	lda #<handler
+	ldy #>handler
+	sec
+	jsr SETSIG
+	lda #SIG_CHLD
+	clc
+	jsr SETSIG
+
+	lda #<thread
+	ldy #>thread
+	jsr FORKT
+	bcs badfork
+	ldy #CHILDREN
+fork	tya
+	pha
+	START(child)
+	pla
+	tay
+	bcs badfork
+	dey
+	bne fork
+
+	lda #250		; longer than the others
+	jsr deep
+	ldy #CHILDREN
+wait	jsr reap
+	dey
+	bne wait
+wthread	jsr YIELD
+	lda ended
+	beq wthread
+	lda signals
+	beq badsig
+	rts
+badfork	FAIL(1)
+badsig	FAIL(2)
+	.)
+
+/* the kernel has saved the status and AC */
+handler	inc signals
+	pla
+	rti
+
+thread	lda #60
+	jsr deep
+	inc ended
+	lda #0
+	jmp TERM
+
+child	jsr begin
+	lda #60
+	jsr deep
+	lda #0
+	jmp TERM
+
+/* fill the stack with values that differ for each thread, check them AC times */
+deep	.(
+	pha
+	php
+	sei
+	inc number
+	lda number
+	plp
+	asl
+	asl
+	asl
+	asl
+	asl
+	tay
+	ldx #DEPTH
+fill	iny
+	tya
+	pha
+	dex
+	bne fill
+
+check	tya			; the last value
+	tsx
+	ldy #DEPTH
+loop	inx
+	cmp $0100,x
+	bne bad
+	sec
+	sbc #1
+	dey
+	bne loop
+	clc
+	adc #DEPTH
+	tay
+	dec $0101,x		; the counter is above the values
+	beq done
+	lda $0101,x
+	lsr
+	bcs check		; the timer has to switch, or
+	tya
+	pha
+	jsr YIELD		; the thread does it
+	pla
+	tay
+	jmp check
+
+done	inx
+	txs			; removes the counter, too
+	rts
+bad	FAIL(3)
+	.)
+
+#include "ktestend.i65"

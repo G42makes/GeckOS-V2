@@ -39,6 +39,9 @@ export PATH := $(abspath ../../.tools/xa65/bin):$(PATH)
 
 XA = xa -k -XMASM -Iinclude -I. -Itests -Iktests -I../../include -I../.. -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\"
 
+# RAMSTART in config.i65: the RAM for programs in the bank of a task
+RAMSTART = 25216
+
 BUILD = build/$(MAPPER)-$(PRGRAM)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)
 SOURCES = $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
@@ -72,12 +75,12 @@ $(BUILD)/kernrom.bin: kernrom.a65 $(KSOURCES) Makefile | $(BUILD)
 	reloc65 -xt -o $@ $(BUILD)/kernrom.o65
 
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
-	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb 24576 -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
+	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb $(RAMSTART) -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
 	reloc65 -xt -o $@ $(BUILD)/$*.o65
 
 # The data of the shells is in their RAM banks
 $(BUILD)/geckos.bin: geckos.a65 $(KSOURCES) Makefile | $(BUILD)
-	$(XA) -R -bt 32768 -bz 64 -bd 24576 -o $(BUILD)/geckos.o65 -l $(BUILD)/geckos.lab $<
+	$(XA) -R -bt 32768 -bz 64 -bd $(RAMSTART) -o $(BUILD)/geckos.o65 -l $(BUILD)/geckos.lab $<
 	reloc65 -xt -o $@ $(BUILD)/geckos.o65
 
 define check_size

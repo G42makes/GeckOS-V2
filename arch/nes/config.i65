@@ -62,7 +62,7 @@
 #define	ANZSEM		8		/* semaphores, multiple of 8 */
 #define	SYSSEM		8		/* system semaphores, multiple of 8 */
 #define	MAXDEV		16		/* devices */
-#define	MAXNTHREADS	5		/* STACKSIZE bytes of stack each */
+#define	MAXNTHREADS	5
 #define	MAXNTASKS	5
 /*
  * An environment is a RAM bank. Each task needs one, so there are fewer tasks
@@ -80,7 +80,14 @@
 #endif
 #define	RUNTASKS	MAXENVS
 #endif
-#define	STACKSIZE	40		/* the system stack gets the rest */
+/*
+ * All threads use the first STACKSIZE bytes of the stack page, the system stack
+ * is the rest. The stack of a thread that does not run is saved at the start of
+ * the RAM bank of its task. So the RAM for programs starts behind these.
+ */
+#define	STACKSIZE	128
+#define	STACKSAVE	RAMWIN
+#define	RAMSTART	$6280		/* STACKSAVE + MAXNTHREADS*STACKSIZE */
 #define	ANZXENV		5		/* redirectable task IDs */
 #define	IRQCNT		3		/* timer ticks per time slice */
 #define	MAXFS		4		/* fileserver tasks */
