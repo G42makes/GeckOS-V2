@@ -519,7 +519,7 @@ nowr	lda #0
 
 doload	.(
 	.zero
-cp	.word
+cp	.word 0
 	.text
 
 	sta zth

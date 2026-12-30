@@ -244,6 +244,7 @@ foundfd	lda #8			; lock temporarily
 
 	ldx #SEND_FM
 	jsr SEND
+	bcs fserr		; no such drive
 	sec
 	jsr XRECEIVE
 
@@ -273,6 +274,7 @@ ord	lda #1
 
 cmderr
 lengtherr 
+	jsr flunlock
 	pla
 	tay
 	lda #0			; we can unlock the fd w/o fllock
@@ -348,9 +350,9 @@ localfscmd
 nodrive   inc f1		; inc f1 over drive byte
           bne nd1
           inc f1+1
-          ldy #0
                          ; Name untersuchen
-nd1       ldx #FS_CMD_NAME
+nd1       ldy #0
+          ldx #FS_CMD_NAME
           lda PCBUF,x
           bne ndrx       ; kein Name dann Pfad lschen
           sta (f1),y
@@ -469,7 +471,7 @@ lerr	lda #E_FNAMLEN
 end	
 	lda #E_OK
 	jsr flunlock
-	clc	
+	cmp #1
 	rts
 	.)
 
@@ -1309,6 +1311,10 @@ lengtherr
 	.byt $2c
 cmderr	lda #E_NOTIMP
 	jsr flunlock
+	pha
+	ldx #SEM_SENDBUF
+	jsr VSEM
+	pla
 	sec
 	rts
 
@@ -1375,9 +1381,10 @@ no2nd
 
 	ldx #SEND_FM
 	jsr SEND
+	bcs nodrv
 	sec
 	jsr XRECEIVE
-
+nodrv
 	pha
 	ldx #SEM_SENDBUF
 	jsr VSEM
@@ -1476,6 +1483,7 @@ foundfd lda #8                  ; lock temporarily
 	lda #FS_OPEN_DR
         ldx #SEND_FM
         jsr SEND
+        bcs fserr
         sec
         jsr XRECEIVE
         cmp #E_OK
@@ -1499,6 +1507,7 @@ foundfd lda #8                  ; lock temporarily
 
 ;cmderr
 lengtherr
+        jsr flunlock
         pla
         tay
         lda #0                  ; we can unlock the fd w/o fllock

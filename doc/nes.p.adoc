@@ -7,8 +7,8 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, and there is
 a shell on each of two consoles that can be used with the keyboard. There is no
-lib6502 and no file system yet, so the shell can not start programs. There are test
-ROMs that run automatically in an emulator.
+file system yet, so the shell can not start programs. lib6502 works, but only a test
+uses it. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -21,7 +21,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `17 of 17 tests ok`. To use GeckOS:
+The last line of the output has to be `18 of 18 tests ok`. To use GeckOS:
 
 ----
 make -C arch/nes run
@@ -102,6 +102,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   exactly as expected, and the RAM bank of the program must not change.
 | kscroll | three tasks print to the console at the same time, and it scrolls
 | kkbd | typing on both consoles, switching between them and the key repeat
+| klib | lib6502: memory, environment variables, paths, pipes, threads and signals,
+  used by several tasks at the same time
 | geckos | _geckos.nes_ itself: types commands into both shells. Those that need files
   have to fail without leaving anything behind.
 | fail | fails on purpose, to show that failures are noticed
@@ -239,6 +241,27 @@ three tasks and are left out with 16 KB.
 
 The sizes of the kernel tables are in
 _arch/nes/config.i65_. The build stops if they do not fit.
+
+=== lib6502
+_arch/nes/librom.a65_ is the library for programs, with its jump table at $c00f. It is
+a ROM bank of its own for $c000. A test that defines KTEST_LIB and is listed in
+LIBTESTS in the Makefile gets it, _geckos.nes_ does not have it yet.
+
+[cols="1,3"]
+|===
+| $0040-$0063 | zero page of the shells
+| $0064-$0087 | zero page of the library
+| $0088-$00ff | zero page for programs. The library gives each one a part of it.
+| $07c0-$07ff | table of the tasks that own these parts
+| $6280-$62ff | data of the library, in the RAM bank of each task
+| $6300- | heap of the task, for programs and `malloc`
+|===
+
+Every task has a heap of its own, and 462 bytes of it are used for open files, the path,
+the environment and so on. The library sets it up when it starts a program. A task that
+was started with FORK has to call `getenv`, `fopen`, `fopendir` or `fcmd` before anything
+else, as `malloc` and `putenv` do not check for it. With 8 KB of RAM there is one heap
+for all tasks, from $6600.
 
 === Mappers
 

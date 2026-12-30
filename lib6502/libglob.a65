@@ -42,7 +42,9 @@ libinit	.(
 	ora zen+1
 	bne done
 doit
+#ifndef LIB6502_TASKMEM
 	jsr minit
+#endif
 	jsr zinit
 	inc zen
 done
@@ -57,7 +59,15 @@ taskinit .(
 	ora zta+1
 	clc
 	bne done
-doit 	; alloc memory block for LT_* struct
+doit
+#ifdef LIB6502_TASKMEM		/* each task has its own memory for the heap */
+	lda #LSEM_MEM		; for the zero page of minit
+	jsr llock
+	jsr minit
+	lda #LSEM_MEM
+	jsr lunlock
+#endif
+	; alloc memory block for LT_* struct
 	lda #<LT_SLEN
 	ldy #>LT_SLEN
 	jsr Malloc

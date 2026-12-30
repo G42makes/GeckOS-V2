@@ -1,6 +1,12 @@
 /*
  * Replaces ../../include/lib6502.i65, a symbolic link that git for Windows
- * checks out as a text file. There is no lib6502 for the NES yet, so the call
- * that the shell uses to start programs only returns an error.
+ * checks out as a text file.
+ *
+ * With MON_NOEXEC there is no lib6502 in the ROM, so the call that the shell uses
+ * to start programs only returns an error.
  */
+#ifdef MON_NOEXEC
 #define	mon_forkto	notimp
+#else
+#include "lib6502/libjmp.a65"
+#endif
