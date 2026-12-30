@@ -1,6 +1,6 @@
 # NES port. See doc/nes.p.adoc.
 #
-#   make                  build the test ROMs
+#   make                  build the test ROMs, those in ktests run the kernel
 #   make test             build and run them in the emulator
 #   make test-all         run them for several PRG RAM sizes
 #
@@ -12,7 +12,9 @@ MAPPER ?= fme7
 PRGRAM ?= 512
 TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
-ALLTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
+HWTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
+KTESTS = $(sort $(patsubst ktests/%.a65,%,$(wildcard ktests/*.a65)))
+ALLTESTS = $(HWTESTS) $(KTESTS)
 # Needs an emulator with the set_keyboard tool, which the release that setup.sh
 # installs does not have. Only run on request: make test TESTS=keyboard
 EXTRATESTS = keyboard
@@ -32,11 +34,12 @@ endif
 
 export PATH := $(abspath ../../.tools/xa65/bin):$(PATH)
 
-XA = xa -XMASM -I. -Itests -I../../include -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\"
+XA = xa -k -XMASM -Iinclude -I. -Itests -Iktests -I../../include -I../.. -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\"
 
 BUILD = build/$(MAPPER)-$(PRGRAM)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)
 SOURCES = $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
+KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../include/*.i65)
 
 all: $(ROMS)
 
@@ -54,14 +57,33 @@ $(BUILD)/banks.bin $(BUILD)/banks.lab &: tests/lib/banks.a65 $(SOURCES) Makefile
 	$(XA) -R -bt 32768 -bz 16 -bb 1792 -o $(BUILD)/banks.o65 -l $(BUILD)/banks.lab $<
 	reloc65 -xt -o $(BUILD)/banks.bin $(BUILD)/banks.o65
 
-$(BUILD)/%.bin $(BUILD)/%.lab &: tests/%.a65 $(SOURCES) Makefile | $(BUILD)
+$(HWTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: tests/%.a65 $(SOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 57344 -bz 16 -bb 1792 -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
 	reloc65 -xt -o $(BUILD)/$*.bin $(BUILD)/$*.o65
 
-$(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/banks.bin $(BUILD)/%.bin $(BUILD)/font.chr tools/lab2mlb.py
+# Kernel in the fixed bank, test programs in the others. The segment addresses
+# are explained in kernrom.a65.
+$(BUILD)/kernrom.bin: kernrom.a65 $(KSOURCES) Makefile | $(BUILD)
+	$(XA) -R -bt 57344 -bz 8 -bd 768 -bb 1152 -o $(BUILD)/kernrom.o65 -l $(BUILD)/kernrom.lab $<
+	reloc65 -xt -o $@ $(BUILD)/kernrom.o65
+
+$(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
+	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb 24576 -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
+	reloc65 -xt -o $@ $(BUILD)/$*.o65
+
+define check_size
+@test "$$(stat -c %s $@)" = 40976 || { echo "$@: wrong size"; rm -f $@; exit 1; }
+endef
+
+$(HWTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/banks.bin $(BUILD)/%.bin $(BUILD)/font.chr tools/lab2mlb.py
 	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0:$(BUILD)/banks.lab 3:$(BUILD)/$*.lab
 	cat $(BUILD)/header.bin $(BUILD)/banks.bin $(BUILD)/$*.bin $(BUILD)/font.chr > $@
-	@test "$$(stat -c %s $@)" = 40976 || { echo "$@: wrong size"; rm -f $@; exit 1; }
+	$(check_size)
+
+$(KTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
+	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 3:$(BUILD)/kernrom.lab
+	cat $(BUILD)/header.bin $(BUILD)/$*.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
+	$(check_size)
 
 test: all
 	python3 tools/run_tests.py $(ROMS)

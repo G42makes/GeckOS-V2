@@ -156,6 +156,7 @@ def run(emu, rom):
         where = f"{pc['label']}+{pc['labelOffset']}" if pc.get("label") else "unknown code"
         raise TestFailure(f"no result after {outcome['framesAdvanced']} frames "
                           f"({outcome['stopReason']}), PC=${outcome['cpu']['PC']:04X} in {where}, "
+                          f"X=${outcome['cpu']['X']:02X}, "
                           f"screen: {screenshot(emu, rom)}")
 
     result = read_label(emu, "t_state")[0]
