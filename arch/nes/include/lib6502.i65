@@ -1,0 +1,6 @@
+/*
+ * Replaces ../../include/lib6502.i65, a symbolic link that git for Windows
+ * checks out as a text file. There is no lib6502 for the NES yet, so the call
+ * that the shell uses to start programs only returns an error.
+ */
+#define	mon_forkto	notimp
