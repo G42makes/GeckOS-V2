@@ -424,6 +424,9 @@ la2
 	  bcs norom
 	  jmp romok	; returns PID in x
 norom
+#ifdef MON_NOEXEC
+	  jmp lbeyt		; mon_forkto is not available
+#endif
 
 	  sec
 	  ldx #SEM_SENDBUF	; get send buffer 
@@ -1131,7 +1134,7 @@ PC_BUF= PCBUF
           ldx #SEND_FM
           ldy dirlen
           jsr SEND
-          bcs dire
+          bcs dirs
           sec
           jsr RECEIVE
 #if 0 /*ndef NOMMU*/
@@ -1157,6 +1160,11 @@ dirf      pha
 #if 1 /* def NOMMU */
 	rts
 #endif
+dirs	  pha		; no file system: free the stream
+	  ldx dirstr
+	  jsr FRESTR
+	  pla
+	  sec
 dire      
 #if 1 /* def NOMMU */
 	  php

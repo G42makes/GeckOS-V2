@@ -5,9 +5,10 @@
 nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
-This port is work in progress. The kernel runs several tasks, which
-can use two consoles with the keyboard, but there is no lib6502 and no shell
-yet. There are test ROMs that run automatically in an emulator.
+This port is work in progress. The kernel runs several tasks, and there is
+a shell on each of two consoles that can be used with the keyboard. There is no
+lib6502 and no file system yet, so the shell can not start programs. There are test
+ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -20,7 +21,13 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `15 of 15 tests ok`.
+The last line of the output has to be `16 of 16 tests ok`. To use GeckOS:
+
+----
+make -C arch/nes run
+----
+
+This opens _arch/nes/build/fme7-512/geckos.nes_ in the emulator, see SHELL.
 
 == SETUP
 
@@ -51,7 +58,8 @@ Both are pinned to a version and a checksum at the top of _setup.sh_.
 
 [cols="1,3"]
 |===
-| `make -C arch/nes` | build the test ROMs
+| `make -C arch/nes` | build _geckos.nes_ and the test ROMs
+| `make -C arch/nes run` | open _geckos.nes_ in the emulator
 | `make -C arch/nes test` | build and run them
 | `make -C arch/nes test-all` | run them with 8, 16, 32, 128 and 512 KB of RAM
 | `make -C arch/nes clean` | remove all build output
@@ -92,6 +100,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   exactly as expected, and the RAM bank of the program must not change.
 | kscroll | three tasks print to the console at the same time, and it scrolls
 | kkbd | typing on both consoles, switching between them and the key repeat
+| geckos | _geckos.nes_ itself: types commands into both shells. Those that need files
+  have to fail without leaving anything behind.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -194,7 +204,8 @@ internal RAM, so it can be used whatever RAM bank is selected:
 | $0100-$01ff | 40 bytes of stack for each of the 5 threads, then the system stack
 | $0200-$02ff | PCBUF
 | $0300-$077f | kernel data
-| $0780-$07ff | free, used by the kernel tests
+| $0780-$07ff | free, used by the kernel tests. The shells have their data in their RAM
+  banks.
 |===
 
 Each task has a RAM bank of its own at $6000, which its threads share. The kernel
@@ -297,6 +308,54 @@ function keys and STOP. The key codes are ASCII, using the codes of _include/tcd
   have no function.
 
 The ROM header asks for this keyboard, so emulators connect it by themselves.
+
+== SHELL
+_geckos.nes_ starts the shell of _sysapps/mon_ on both consoles, F8 switches between
+them. The two shells are independent tasks. Commands can be in upper or lower case:
+
+[cols="1,3"]
+|===
+| HELP | list of all commands
+| INFO | list of the tasks and their threads. The columns are the task ID, name,
+  state, number of threads, RAM bank, parent and end of the RAM. For threads they
+  are ID, state, stack pointer and three parameters, all in hex.
+| KILL 0E 0 | end the task 0E with return code 0. The screen of a shell that was
+  killed stays unused until the next reset.
+| GETSTR, FRESTR 04 | get a stream, or free stream 04
+| LOGOFF | start the shell again
+|===
+
+An error is shown as a question mark. That is also the result of unknown commands and of
+all commands for files, such as DIR, as there is no file system yet.
+
+The console works in line mode. The cursor keys move freely on the screen, and RETURN
+sends the line with the cursor. So an earlier command can be changed and run again.
+
+=== Keys in the emulator
+Mesen connects the Family BASIC keyboard by itself, and maps it to a PC keyboard with
+the US layout. Letters, digits, RETURN, the cursor keys and F1 to F8 are where one
+expects them. These are different:
+
+[cols="1,1"]
+|===
+| PC key | Family BASIC key
+| Backspace | DEL
+| Delete | STOP
+| Home | CLR HOME
+| End | KANA
+| left Alt | GRPH
+| F9 | at sign
+| apostrophe | colon
+| equals sign | underscore
+| backquote | caret
+| backslash | yen, gives a backslash
+|===
+
+Shift gives the characters of the Family BASIC keyboard. For example, shift-2 is a
+double quote and shift-minus is an equals sign.
+
+The shortcuts of Mesen are off while this keyboard is connected, except Esc. That
+pauses the emulator, press it again to continue.
 
 == TROUBLESHOOTING
 

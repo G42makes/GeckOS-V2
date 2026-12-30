@@ -1,0 +1,94 @@
+/*
+ * The programs of geckos.nes: a shell on each of the two screens.
+ *
+ * The shell is there twice, as all tasks share the zero page, and each shell
+ * needs its own part of it. It fills the three ROM banks from $8000 to $dfff.
+ *
+ *	.zero	from $0040
+ *	.data	from $6000, in the RAM bank of the task
+ */
+
+#include "config.i65"
+#include "kdefs.i65"
+#include "fdefs.i65"
+
+#define	OSA2KERNEL	$e000
+#include "kernel.i65"
+
+#define	ROM
+#define	NOMMU
+#define	ROMSTART	$8000
+
+#define	MON_SHEXE	(PK_INIT+PK_AUTOEXEC)
+#define	SHORTMON
+#define	SHORTLINE			/* the screen has 32 columns */
+#define	MON_SHORTINFO
+#define	MON_NOEXEC			/* no programs without lib6502 */
+
+/*
+ * If a shell ends it starts again. Otherwise its screen would be of no use, and
+ * the system stops when no task is left.
+ */
+#undef	TERM
+
+	.zero
+gzero
+	.data
+gdata
+	.text
+gtext
+
+shell1
+#define	MON_SHDEV	0		/* video1 */
+#define	TERM		restart1
+	.(
+#include "sysapps/mon/mon.a65"
+	.)
+
+#undef	MON_SHDEV
+#undef	TERM
+
+shell2
+#define	MON_SHDEV	1		/* video2 */
+#define	TERM		restart2
+	.(
+#include "sysapps/mon/mon.a65"
+	.)
+
+	.word $ffff			; end of the list
+
+restart1 ldx #0
+	jsr disconnect
+	jmp (shell1+3)
+
+restart2 ldx #1
+	jsr disconnect
+	jmp (shell2+3)
+
+/* close the standard streams on both ends; XR is the device */
+disconnect .(
+	txa
+	pha
+	lda #DC_RX_OFF
+	jsr DEVCMD
+	pla
+	tax
+	lda #DC_TX_OFF
+	jsr DEVCMD
+	ldx #STDIN
+	lda #SC_NUL
+	jsr STRCMD
+	ldx #STDOUT
+	lda #SC_EOF
+	jsr STRCMD
+	ldx #STDERR
+	lda #SC_EOF
+	jmp STRCMD
+	.)
+
+	.zero
+	.assert *-gzero <= $c0, "too much zero page used"
+	.data
+	.assert *-gdata <= $1800, "too much RAM used"
+	.text
+	.dsb gtext+$6000-*, $ff

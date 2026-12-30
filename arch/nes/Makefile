@@ -1,7 +1,9 @@
 # NES port. See doc/nes.p.adoc.
 #
-#   make                  build the test ROMs, those in ktests run the kernel
-#   make test             build and run them in the emulator
+#   make                  build geckos.nes, the system with a shell, and the test
+#                         ROMs. Those in ktests run the kernel
+#   make run              open geckos.nes in the emulator, to use it
+#   make test             build and run the tests in the emulator
 #   make test-all         run them for several PRG RAM sizes
 #
 #   MAPPER=fme7           cartridge mapper, one of mapper/*.i65
@@ -14,7 +16,7 @@ TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
 HWTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
 KTESTS = $(sort $(patsubst ktests/%.a65,%,$(wildcard ktests/*.a65)))
-ALLTESTS = $(HWTESTS) $(KTESTS)
+ALLTESTS = $(HWTESTS) $(KTESTS) geckos
 # These need three tasks, but there are only two RAM banks for them
 ifeq ($(PRGRAM),16)
 EXTRATESTS = kfork kscroll
@@ -40,9 +42,9 @@ XA = xa -k -XMASM -Iinclude -I. -Itests -Iktests -I../../include -I../.. -DPRGRA
 BUILD = build/$(MAPPER)-$(PRGRAM)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)
 SOURCES = $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
-KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 devices/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../devices/*.a65 ../../include/*.i65)
+KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 devices/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../devices/*.a65 ../../include/*.i65 ../../sysapps/mon/*.a65)
 
-all: $(ROMS)
+all: $(BUILD)/geckos.nes $(ROMS)
 
 $(BUILD):
 	mkdir -p $@
@@ -73,6 +75,11 @@ $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | 
 	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb 24576 -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
 	reloc65 -xt -o $@ $(BUILD)/$*.o65
 
+# The data of the shells is in their RAM banks
+$(BUILD)/geckos.bin: geckos.a65 $(KSOURCES) Makefile | $(BUILD)
+	$(XA) -R -bt 32768 -bz 64 -bd 24576 -o $(BUILD)/geckos.o65 -l $(BUILD)/geckos.lab $<
+	reloc65 -xt -o $@ $(BUILD)/geckos.o65
+
 define check_size
 @test "$$(stat -c %s $@)" = 40976 || { echo "$@: wrong size"; rm -f $@; exit 1; }
 endef
@@ -82,7 +89,7 @@ $(HWTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/banks.
 	cat $(BUILD)/header.bin $(BUILD)/banks.bin $(BUILD)/$*.bin $(BUILD)/font.chr > $@
 	$(check_size)
 
-$(KTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
+$(BUILD)/geckos.nes $(KTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
 	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 3:$(BUILD)/kernrom.lab
 	cat $(BUILD)/header.bin $(BUILD)/$*.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 	$(check_size)
@@ -90,12 +97,15 @@ $(KTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $
 test: all
 	python3 tools/run_tests.py $(ROMS)
 
+run: $(BUILD)/geckos.nes
+	../../.tools/mesen2-mcp/Mesen.exe "$$(wslpath -w $<)"
+
 test-all:
 	set -e; for r in 8 16 32 128 512; do $(MAKE) test PRGRAM=$$r; done
 
 clean:
 	rm -rf build
 
-.PHONY: all test test-all clean
+.PHONY: all run test test-all clean
 .SECONDARY:
 .DELETE_ON_ERROR:

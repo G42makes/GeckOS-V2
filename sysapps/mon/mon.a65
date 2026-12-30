@@ -32,6 +32,8 @@
 /*   ROM            = wird fuer Startrom assembliert                  */
 /*   NOPRG          = wird zum laden und testen ohne PRG-Header ass.  */
 /*   SHORTLINE      = if set, 8 bytes per line in hex dump at start   */
+/*   MON_SHORTINFO  = INFO fits into 32 columns                       */
+/*   MON_NOEXEC     = there is no lib6502 to start programs with      */
 /*                                                                    */
 /*nicht erlaubt sind :                                                */
 /*   NOSYSFKT && !NOSH                                                */
@@ -470,6 +472,7 @@ i2        jsr SSPOUT
 	; available memory for task
           lda PCBUF+TN_MEM,x
           jsr HEXOUT
+#ifndef MON_SHORTINFO
           jsr SSPOUT
 	; signal mask
 	  lda PCBUF+TN_SIGMASK,x
@@ -491,6 +494,7 @@ i2        jsr SSPOUT
           lda PCBUF+TN_STDERR,x
           jsr HEXOUT
           jsr SSPOUT
+#endif
           jsr CRLFOUT
 	; check thread infos
 	lda PCBUF + TN_NTHREADS
@@ -545,7 +549,11 @@ ie
 ; st        .asc "FRE ENV IBRKBRK RDY IRQ WFRXWFTXWSEMWTRM"
 it        .asc "^M^JPID Name"
 	  .dsb TNAMLEN-5, 32
+#ifdef MON_SHORTINFO
+	  .asc " ST   Th En Pa Me^M^J",0
+#else
 	  .asc " ST   Th En Pa Me Sm SigA In OutErr^M^J",0
+#endif
 
 print_tsstat .(
 	cmp #TTS_PAUSE+1

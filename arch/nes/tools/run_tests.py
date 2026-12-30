@@ -169,6 +169,109 @@ def drive_kkbd(emu):
     return "two screens"
 
 
+STACKFILL, STACKSIZE, THREADS = 0xA7, 40, 5     # ktests/ktestlib.i65 and config.i65
+
+
+def fill_stacks(emu):
+    """Fills what is free of the stacks while the system runs, see free_stacks."""
+    current = emu.call("get_emulator_state")["cpu"]["SP"]
+    table = read_label(emu, "threadTab", 8 * THREADS)       # TH_* in kernel/env.a65
+    stacks = {f"thread {n}": (n * STACKSIZE, (n + 1) * STACKSIZE, table[8 * n + 2])
+              for n in range(THREADS) if table[8 * n]}
+    stacks["system"] = (THREADS * STACKSIZE, 256, read_label(emu, "SSP")[0])
+    for start, end, pointer in stacks.values():
+        if start <= current < end:
+            pointer = current
+        emu.call("write_memory", type="nesInternalRam", address=0x100 + start,
+                 data=[STACKFILL] * (pointer + 1 - start))
+    return {name: stack[0] for name, stack in stacks.items()}
+
+
+def free_stacks(emu, stacks):
+    """How much of the stacks was not used since fill_stacks."""
+    page = emu.call("read_memory", address=0x100, length=256, type="nesInternalRam",
+                    format="bytes")["bytes"]
+    free = {name: next(n for n, byte in enumerate(page[start:]) if byte != STACKFILL)
+            for name, start in stacks.items()}
+    text = "free stack: " + ", ".join(f"{name} {n}" for name, n in free.items())
+    if min(free.values()) == 0:
+        raise TestFailure("stack overflow, " + text)
+    return ", " + text
+
+# The commands of the shell that need files, which do not exist yet
+FILE_COMMANDS = ["dir", "type x", "del x", "chkdsk", "rename x y", "b x", "copycon x", "copy x y",
+                 "mkdir x", "rmdir x", "x", "x | y", "x > y", "format a:x"]
+
+
+def run_geckos(emu, rom):
+    """Types commands into the shells of geckos.nes."""
+    # nothing may depend on RAM that happens to be zero; the first 1K of the
+    # RAM banks of the two shells has all of their data
+    for bank in range(min(2, ram_size(rom) // 8192)):
+        emu.call("write_memory", type="nesWorkRam", address=bank * 8192, data=[0xA5] * 1024)
+    keyboard = Keyboard(emu)
+    title = ["SHELL V1.3", "(C) 1990-97 BY A.FACHAT"]
+
+    def output(command=None):
+        """Types a command, returns what is printed after it. There has to be a new prompt."""
+        if command is not None:
+            keyboard.type(command + "\r")
+        rows = [row for row in console(emu)[0] if row]
+        if not rows or rows[-1] != "#":
+            raise TestFailure(f"no prompt after {command!r}, the last row is {rows[-1:]}")
+        prompts = [n for n, row in enumerate(rows[:-1]) if row.startswith("#")]
+        if command is None or not prompts:
+            return rows[:-1]
+        return [rows[prompts[-1]][1:]] + rows[prompts[-1] + 1:-1]
+
+    def expect(command, *lines):
+        if (seen := output(command)) != list(lines):
+            raise TestFailure(f"{command!r} prints {seen}, expected {list(lines)}")
+
+    def tasks(command_task):
+        """The task list, which also shows that the shell of this screen is active."""
+        rows = output("info")
+        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 6:
+            raise TestFailure(f"info prints {rows}")
+        if [row[:9].strip() for row in rows[2::2]] != ["00 shell", "0E shell"]:
+            raise TestFailure(f"wrong tasks: {rows}")
+        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(2)]:
+            raise TestFailure(f"wrong task is active: {rows}")
+
+    expect(None, *title)
+    stacks = fill_stacks(emu)
+    if "HELP" not in " ".join(output("help")[1:]).replace(" ", ""):
+        raise TestFailure("help prints no list of commands")
+    tasks(0)
+    expect("foo", "foo ?")
+    # The console sends the line with the cursor. The shell skips the prompt.
+    keyboard.type("bax")
+    keyboard.press("left")
+    expect("r", "bar ?")
+    for _ in range(4):
+        keyboard.press("up")
+    keyboard.type("\r")
+    if (seen := [row for row in console(emu)[0] if row][-3:]) != ["#foo ? ?", "#bar ?", "#"]:
+        raise TestFailure(f"RETURN in an old line prints {seen}")
+    streams = output("getstr")
+    for command in ["frestr " + streams[-1].split("=")[-1], *FILE_COMMANDS]:
+        output(command)
+    # nothing may be left over
+    if (seen := output("getstr")) != streams:
+        raise TestFailure(f"streams are not free again: {seen}, before {streams}")
+    output("frestr " + streams[-1].split("=")[-1])
+
+    keyboard.press("f8")
+    expect(None, *title)
+    tasks(1)
+    for _ in range(10):
+        output("logoff")
+    tasks(1)
+    keyboard.press("f8")
+    tasks(0)
+    return "two shells" + free_stacks(emu, stacks)
+
+
 # ROMs that need input while they run
 DRIVERS = {"keyboard": drive_keyboard, "kkbd": drive_kkbd}
 
@@ -287,6 +390,13 @@ def run(emu, rom):
     if sizes.get("nesWorkRam", 0) != ram_size(rom):
         raise TestFailure(f"emulator has {sizes.get('nesWorkRam', 0)} bytes of PRG RAM, "
                           f"the header asks for {ram_size(rom)}")
+
+    if name == "geckos":        # not a test ROM, it has no status block
+        try:
+            detail = run_geckos(emu, rom)
+        except TestFailure as e:
+            raise TestFailure(f"{e}, screen: {screenshot(emu, rom)}") from None
+        return f"{detail}, screen: {screenshot(emu, rom)}"
 
     detail = DRIVERS[name](emu) if name in DRIVERS else None
 
