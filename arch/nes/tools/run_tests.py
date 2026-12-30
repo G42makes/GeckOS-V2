@@ -144,6 +144,63 @@ def stack_use(emu, rom):
     return ", " + text
 
 
+CON_TOP, CON_ROWS, CON_COLS = 1, 28, 32     # config.i65
+
+
+def console(emu):
+    """The rows of the console as text and as a list of reverse columns."""
+    emu.call("advance_frame", frames=60)    # until everything is printed
+    tiles = emu.call("read_memory", address=0, length=30 * CON_COLS, type="nesNametableRam",
+                     format="bytes")["bytes"]
+    rows = [tiles[n:n + CON_COLS] for n in range(0, len(tiles), CON_COLS)]
+    for n in (*range(CON_TOP), *range(CON_TOP + CON_ROWS, 30)):
+        if set(rows[n]) != {0x20}:
+            raise TestFailure(f"something is printed outside of the console, in row {n}")
+    rows = rows[CON_TOP:CON_TOP + CON_ROWS]
+    return (["".join(chr(tile & 0x7F) for tile in row).rstrip() for row in rows],
+            [{x for x, tile in enumerate(row) if tile & 0x80} for row in rows])
+
+
+def compare(what, seen, expected):
+    for n, (a, b) in enumerate(zip(seen, expected)):
+        if a != b:
+            raise TestFailure(f"{what} of row {n} is {a!r}, expected {b!r}")
+
+
+def check_kcon(emu):
+    """The screen that ktests/kcon.a65 has to print."""
+    rows, reverse = console(emu)
+    chars = "".join(map(chr, range(0x20, 0x7F)))
+    expected = {
+        0: "      GeckOS for the NES", 2: "Multitasking on a 6502 with",
+        3: "2 KB of RAM and a cartridge.", 5: chars[:32], 6: chars[32:64], 7: chars[64:],
+        9: "backspace", 10: "delete", 11: "insert", 12: "clear",
+        14: "    two", 15: "    three", 18: " Ready", 27: "L" + 29 * " " + "R"}
+    compare("text", rows, [expected.get(n, "") for n in range(CON_ROWS)])
+
+    reverse[18].discard(8)      # the cursor blinks there
+    expected = {0: set(range(32)), 18: set(range(7))}
+    compare("reverse part", reverse, [expected.get(n, set()) for n in range(CON_ROWS)])
+
+
+def check_kscroll(emu):
+    """The last lines of the three tasks of ktests/kscroll.a65, in any order."""
+    rows, _ = console(emu)
+    if rows[-1] != "All tasks are done.":
+        raise TestFailure(f"the last row is {rows[-1]!r}")
+    count = {"A": 20, "B": 20, "C": 20}
+    for n, row in reversed(list(enumerate(rows[:-1]))):
+        task = row[5:6]
+        if task in count:
+            count[task] -= 1
+        if task not in count or row != f"Task {task} prints line {count[task]:02}":
+            raise TestFailure(f"row {n} is {row!r}, does not fit to the rows below")
+
+
+# ROMs that leave something on the console
+SCREENS = {"kcon": check_kcon, "kscroll": check_kscroll}
+
+
 def screenshot(emu, rom):
     path = os.path.splitext(rom)[0] + ".png"
     emu.call("advance_frame", frames=2)     # let the result appear
@@ -192,7 +249,14 @@ def run(emu, rom):
         raise TestFailure(f"unknown state ${result:02X}")
     if name in EXPECT_FAIL:
         raise TestFailure("passed, but has to fail")
-    return (detail or f"{outcome['framesAdvanced']} frames") + stack_use(emu, rom)
+    detail = detail or f"{outcome['framesAdvanced']} frames"
+    if name in SCREENS:
+        try:
+            SCREENS[name](emu)
+        except TestFailure as e:
+            raise TestFailure(f"{e}, screen: {screenshot(emu, rom)}") from None
+        detail += f", screen: {screenshot(emu, rom)}"
+    return detail + stack_use(emu, rom)
 
 
 def main():

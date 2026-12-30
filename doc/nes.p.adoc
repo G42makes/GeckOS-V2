@@ -5,9 +5,9 @@
 nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
-This port is work in progress. The kernel runs several tasks, but there
-are no console and keyboard devices, no lib6502 and no shell yet. There is
-support code for the cartridge mapper and the keyboard, and there are test ROMs
+This port is work in progress. The kernel runs several tasks, which
+can print to a console, but there is no keyboard device, no lib6502 and no shell
+yet. There is support code for the cartridge mapper and the keyboard, and there are test ROMs
 that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
@@ -21,7 +21,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `10 of 10 tests ok`.
+The last line of the output has to be `12 of 12 tests ok`.
 
 == SETUP
 
@@ -87,6 +87,9 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | kstream | a task sends 1000 bytes to another one through a stream
 | kmsg | SEND and RECEIVE between two tasks
 | kfork | FORK, FORKT, KILL and TERM, and everything is free again afterwards
+| kcon | text, control codes and reverse text on the console. The screen has to look
+  exactly as expected, and the RAM bank of the program must not change.
+| kscroll | three tasks print to the console at the same time, and it scrolls
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -96,6 +99,9 @@ each thread and then for the system stack. A stack that is used up is a failure:
 ----
 ok    build/fme7-512/kstream.nes: 32 frames, free stack: threads 24 30, system 44
 ----
+
+The last screen of `kcon` and `kscroll` is saved as a picture next to the ROM, also
+when they pass.
 
 A failure looks like this, with the code of the failed check, the registers at
 that point and a picture of the screen:
@@ -130,8 +136,9 @@ To use it:
 Tests of the hardware are in _arch/nes/tests_, tests that run as a program under
 the kernel are in _arch/nes/ktests_. The Makefile finds new files by itself, their
 names have to be unique. _tests/testlib.i65_ and _ktests/ktestlib.i65_ describe
-what a test has to contain, _tests/fail.a65_ is the shortest example. A test that needs input also gets a function in `DRIVERS` in
-_tools/run_tests.py_.
+what a test has to contain, _tests/fail.a65_ is the shortest example. A test that needs
+input also gets a function in `DRIVERS` in _tools/run_tests.py_, and one that prints
+to the console gets a function in `SCREENS` that checks the result.
 
 == DEBUGGING IN CURSOR
 _.cursor/mcp.json_ adds the emulator to Cursor as the MCP server `mesen-nes`.
@@ -183,7 +190,8 @@ Only 8K of the cartridge RAM are visible at a time, however much there is.
 
 === Kernel
 The kernel is in the fixed ROM bank at $e000, with its jump table at the start.
-It looks for programs and devices to start at $8000. All of its data is in the
+The console is in the same bank.
+The kernel looks for programs and devices to start at $8000. All of its data is in the
 internal RAM, so it can be used whatever RAM bank is selected:
 
 [cols="1,3"]
@@ -196,7 +204,9 @@ internal RAM, so it can be used whatever RAM bank is selected:
 | $0780-$07ff | free, used by the kernel tests
 |===
 
-All programs share the RAM bank at $6000. The sizes of the kernel tables are in
+All programs share the first RAM bank, at $6000. The screens of the consoles are in
+the last 2K of the last bank. With 8 KB of RAM this is the same bank, so programs
+can only use $6000-$77ff then. The sizes of the kernel tables are in
 _arch/nes/config.i65_. The build stops if they do not fit.
 
 === Mappers
@@ -208,6 +218,21 @@ FME-7 (iNES mapper 69)::
 To add a mapper, add _mapper/<name>.i65_ with the same MAPPER_* macros as
 _mapper/fme7.i65_, and _mapper/<name>.mk_ with the possible RAM sizes. The
 Makefile then accepts it as `MAPPER=<name>`.
+
+== CONSOLE
+The devices `video1` and `video2` are two consoles with 28 rows of 32 characters.
+They use the generic console of GeckOS, _devices/console.a65_, with the control
+codes in _include/tcdefs.i65_. Only `video1` can be seen, as switching
+between them needs a keyboard.
+
+The CPU can only write to the screen of the NES during vertical blank. So the
+console works on a copy in the cartridge RAM. The timer interrupt puts up to four
+rows of it into a buffer, and the NMI at the next vertical blank sends them to the
+PPU. The row with the cursor is always one of them, so typed text appears at once.
+A completely new screen takes about ten timer ticks, 0.2 seconds.
+
+The colors and the size are in _arch/nes/config.i65_, the driver is
+_arch/nes/devices/con_nes.a65_.
 
 == KEYBOARD
 _arch/nes/keyboard.a65_ reads the Family BASIC keyboard. `kbd_getkey` returns each

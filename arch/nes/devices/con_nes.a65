@@ -1,0 +1,305 @@
+/*
+ * NES screen for the generic console (devices/console.a65)
+ *
+ * The CPU can not use the memory of the PPU directly, and may only write to it
+ * during vertical blank. So the generic code works on a copy of the screen in
+ * cartridge RAM, 32 bytes per row at VIDPAGE. At the end of each timer tick
+ * con_update puts some rows of the visible screen into conbuf, and the NMI at
+ * the start of the next vertical blank copies them to the PPU.
+ *
+ *	timer tick	screen copy (cartridge RAM) -> conbuf (internal RAM)
+ *	NMI		conbuf -> PPU
+ *
+ * NMI can not be disabled while the mapper is being set, so its handler must
+ * not use the mapper, and that is why it only reads internal RAM.
+ *
+ * The row with the cursor is sent in every tick, so typed text appears at once.
+ * All other rows are sent once after the cursor moved to another row, which
+ * includes everything that changes more than one row, see ACT_HI_VID.
+ */
+
+#define	MAX_SCREEN	2
+
+#define	MAXSPAL		#32
+#define	MAXZEIL		#CON_ROWS
+
+#define	SCR_SPACE	32
+#define	SCR2ASC
+#define	ASC2SCR
+#define	SET_MMU				/* done in kernrom.a65 */
+#define	TRIGBELL
+#define	DO_IRQ
+#define	BELLIRQ		jsr con_update	/* end of the timer routine */
+#define	SWITCHKEY	$ff
+
+				/* screen in AC -> high byte of its address */
+#define	HI_VID		asl:asl:clc:adc #VIDPAGE
+
+				/* called when the current row changes */
+#define	ACT_HI_VID	lda #CON_ROWS:sta contodo:lda hivid
+
+#define	BUFROW		34		/* PPU address (high, low), 32 tiles */
+#define	BUFROWS		4		/* takes about 1300 of the 2270 cycles
+					   of the vertical blank */
+
+	.zero
+conptr	.word 0
+
+	.data
+conrow	.byt 0			; row that was sent last
+contodo	.byt 0			; number of rows that have to be sent
+conlen	.byt 0			; bytes in conbuf; NMI sets it to 0 when done
+oldnmi	.word 0
+
+	.bss
+conbuf	.dsb BUFROW*BUFROWS
+
+	.text
+
+/* entries of the two devices for kernrom.a65 */
+&con_video1 jmp prg1
+&con_video2 jmp prg2
+
+console_init .(
+	lda #$3f		; background palette 0; rendering is off
+	sta PPUADDR
+	lda #0
+	sta PPUADDR
+	lda #CON_BGCOL
+	sta PPUDATA
+	lda #CON_TXTCOL
+	sta PPUDATA
+	sta PPUDATA
+	sta PPUDATA
+
+	lda #$20		; spaces, and all of them use palette 0
+	sta PPUADDR
+	ldx #0
+	stx PPUADDR
+	ldy #4
+clear	lda #SCR_SPACE
+	cpy #1
+	bne tile
+	cpx #$c0
+	bcc tile
+	lda #0
+tile	sta PPUDATA
+	inx
+	bne clear
+	dey
+	bne clear
+
+	jsr inicrsr
+
+	bit PPUSTATUS
+vblank	bit PPUSTATUS
+	bpl vblank
+	stx PPUSCROLL		; 0
+	stx PPUSCROLL
+	lda #%00001010		; show the background
+	sta PPUMASK
+
+	lda #<con_nmi
+	ldy #>con_nmi
+	sec
+	jmp SETNMI
+	.)
+
+/* show the screen in AC */
+setact	lda #CON_ROWS
+	sta contodo
+	rts
+
+/* there is no keyboard driver yet */
+getkey	sec
+	rts
+
+/*************************************************************************/
+
+con_update .(
+	lda curdev
+	cmp actscr
+	bne end
+	lda conlen		; the last rows are still there
+	bne end
+
+	tax
+	lda vzei		; the row with the cursor; screens start at
+	sta conptr		; multiples of 1K
+	lda vzei+1
+	and #$03
+	jsr sendptr
+next	lda contodo
+	beq done
+	dec contodo
+	ldy conrow
+	iny
+	cpy #CON_ROWS
+	bcc rowok
+	ldy #0
+rowok	sty conrow
+	tya
+	jsr send
+	cpx #BUFROW*BUFROWS
+	bne next
+done	stx conlen
+end	rts
+
+/* copy row AC of the visible screen to conbuf+XR, moves XR behind it */
+send	ldy #0			; offset = row * 32
+	sty conptr
+	lsr
+	ror conptr
+	lsr
+	ror conptr
+	lsr
+	ror conptr
+sendptr	sta conptr+1		; offset, high byte in AC
+	lda conptr
+	clc
+	adc #<($2000+CON_TOP*32)
+	sta conbuf+1,x
+	lda conptr+1
+	adc #>($2000+CON_TOP*32)
+	sta conbuf,x
+	inx
+	inx
+	lda actscr
+	HI_VID
+	adc conptr+1
+	sta conptr+1
+	ldy #0
+copy	lda (conptr),y
+	sta conbuf,x
+	inx
+	iny
+	cpy #32
+	bne copy
+	rts
+	.)
+
+/*************************************************************************/
+
+/* see SETNMI(2) */
+	.word oldnmi
+	.word con_nmictrl
+con_nmi	.(
+	pha
+	lda conlen
+	beq end
+	txa
+	pha
+	tya
+	pha
+	ldx #0
+nextrow	lda conbuf,x
+	sta PPUADDR
+	lda conbuf+1,x
+	sta PPUADDR
+	ldy #4
+copy	lda conbuf+2,x
+	sta PPUDATA
+	lda conbuf+3,x
+	sta PPUDATA
+	lda conbuf+4,x
+	sta PPUDATA
+	lda conbuf+5,x
+	sta PPUDATA
+	lda conbuf+6,x
+	sta PPUDATA
+	lda conbuf+7,x
+	sta PPUDATA
+	lda conbuf+8,x
+	sta PPUDATA
+	lda conbuf+9,x
+	sta PPUDATA
+	txa
+	clc
+	adc #8
+	tax
+	dey
+	bne copy
+	inx
+	inx
+	cpx conlen
+	bne nextrow
+
+	lda #%10000000		; writing to the PPU changed the position
+	sta PPUCTRL
+	lda #0
+	sta PPUSCROLL
+	sta PPUSCROLL
+	sta conlen
+	pla
+	tay
+	pla
+	tax
+end	pla
+	jmp (oldnmi)
+	.)
+
+con_nmictrl .(
+	cmp #NMI_ON
+	beq on
+	lda #0
+	.byt $2c
+on	lda #%10000000
+	sta PPUCTRL
+	rts
+	.)
+
+/**************************************************************************
+ * Cursor handling, as in the C64 version
+ */
+
+	.(
+	.data
+crsrfl	.byt 0			; bit 7: enabled, bit 6: shown
+crsrcnt	.byt 0
+	.text
+
+&inicrsr
+	lda #0
+	sta crsrfl
+	sta crsrcnt
+	rts
+
+&crsroff .(
+	bit crsrfl
+	bpl ret
+	bvc clr
+	ldy col
+	lda (vzei),y
+	eor #$80
+	sta (vzei),y
+clr	lda #0
+	sta crsrfl
+ret	rts
+	.)
+
+&crsron .(
+	bit crsrfl
+	bmi irq
+	lda #0			; show it at once
+	sta crsrcnt
+	lda #%10000000
+	sta crsrfl
+irq	dec crsrcnt
+	bpl ret
+	lda #10
+	sta crsrcnt
+	ldy col
+	lda (vzei),y
+	eor #$80
+	sta (vzei),y
+	lda crsrfl
+	eor #%01000000
+	sta crsrfl
+ret	rts
+	.)
+
+	.)
+
+/*************************************************************************/
+
+#include "devices/con_gen_mmap.a65"
