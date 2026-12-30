@@ -36,9 +36,15 @@
 
 	.(
 
+/* each four byte have an owner. LIB6502_ZMEM is an address for this table, in case
+ * each task has its own memory for .data. The zero page is still the same. */
+#ifdef LIB6502_ZMEM
+zmem	=LIB6502_ZMEM
+#else
 	.data
-zmem	.dsb 64		; each four byte have an owner
+zmem	.dsb 64
 	.text
+#endif
 
 /*
  * yr = first available zeropage address 

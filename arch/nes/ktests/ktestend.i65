@@ -1,6 +1,12 @@
 /* Fills the banks. Include it last. */
 
 	.data
+#ifdef KTEST_LIB
+	.assert * <= LIBZMEM, "too much internal RAM used"
+	.text
+	.dsb romstart+$4000-*, $ff
+#else
 	.assert *-t_magic <= $80, "too much internal RAM used"
 	.text
 	.dsb romstart+$6000-*, $ff
+#endif

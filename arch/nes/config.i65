@@ -88,6 +88,20 @@
 #define	STACKSIZE	128
 #define	STACKSAVE	RAMWIN
 #define	RAMSTART	$6280		/* STACKSAVE + MAXNTHREADS*STACKSIZE */
+/*
+ * lib6502, see librom.a65. The zero page of the programs that it loads starts at
+ * PROGZERO, that before is for the shells and the library. With a single RAM bank
+ * the data of the shells is between that of the library and the heap.
+ */
+#define	LIBSTART	$c00f		/* jump table, in the last switched bank */
+#define	LIBZMEM		$07c0		/* 64 bytes, for all tasks */
+#define	LIBDATA		$80		/* from RAMSTART */
+#define	PROGZERO	$88
+#ifdef ENVSHARED
+#define	HEAPSTART	$6600
+#else
+#define	HEAPSTART	(RAMSTART+LIBDATA)
+#endif
 #define	ANZXENV		5		/* redirectable task IDs */
 #define	IRQCNT		3		/* timer ticks per time slice */
 #define	MAXFS		4		/* fileserver tasks */

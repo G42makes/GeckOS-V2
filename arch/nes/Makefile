@@ -16,6 +16,9 @@ TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
 HWTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
 KTESTS = $(sort $(patsubst ktests/%.a65,%,$(wildcard ktests/*.a65)))
+# these have lib6502 in the ROM
+LIBTESTS = klib
+NOLIBTESTS = $(filter-out $(LIBTESTS),$(KTESTS))
 ALLTESTS = $(HWTESTS) $(KTESTS) geckos
 # These need three tasks, but there are only two RAM banks for them
 ifeq ($(PRGRAM),16)
@@ -45,7 +48,7 @@ RAMSTART = 25216
 BUILD = build/$(MAPPER)-$(PRGRAM)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)
 SOURCES = $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
-KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 devices/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../devices/*.a65 ../../include/*.i65 ../../sysapps/mon/*.a65)
+KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 devices/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../devices/*.a65 ../../include/*.i65 ../../sysapps/mon/*.a65 ../../lib6502/*.a65)
 
 all: $(BUILD)/geckos.nes $(ROMS)
 
@@ -74,6 +77,11 @@ $(BUILD)/kernrom.bin: kernrom.a65 $(KSOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 57344 -bz 8 -bd 768 -bb 1216 -o $(BUILD)/kernrom.o65 -l $(BUILD)/kernrom.lab $<
 	reloc65 -xt -o $@ $(BUILD)/kernrom.o65
 
+# lib6502 is in the third bank, its data at the start of the RAM for programs
+$(BUILD)/librom.bin: librom.a65 $(KSOURCES) Makefile | $(BUILD)
+	$(XA) -R -bt 49152 -bz 100 -bd $(RAMSTART) -o $(BUILD)/librom.o65 -l $(BUILD)/librom.lab $<
+	reloc65 -xt -o $@ $(BUILD)/librom.o65
+
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb $(RAMSTART) -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
 	reloc65 -xt -o $@ $(BUILD)/$*.o65
@@ -92,7 +100,12 @@ $(HWTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/banks.
 	cat $(BUILD)/header.bin $(BUILD)/banks.bin $(BUILD)/$*.bin $(BUILD)/font.chr > $@
 	$(check_size)
 
-$(BUILD)/geckos.nes $(KTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
+$(LIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
+	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 2:$(BUILD)/librom.lab 3:$(BUILD)/kernrom.lab
+	cat $(BUILD)/header.bin $(BUILD)/$*.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
+	$(check_size)
+
+$(BUILD)/geckos.nes $(NOLIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
 	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 3:$(BUILD)/kernrom.lab
 	cat $(BUILD)/header.bin $(BUILD)/$*.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 	$(check_size)

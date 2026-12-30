@@ -1,0 +1,46 @@
+/*
+ * The ROM bank at $c000: lib6502, for programs and for the kernel tests that
+ * define KTEST_LIB.
+ *
+ *	.zero	from $0064, shared by all tasks and protected by the locks of the
+ *		library
+ *	.data	from RAMSTART, in the RAM bank of each task
+ *
+ * The heap of a task is behind that, from HEAPSTART to the end of its RAM.
+ */
+
+#include "config.i65"
+#include "kdefs.i65"
+
+#define	ROM
+#define	NOMMU
+#define	OSA2KERNEL	$e000
+#define	OSA_CPU		"NMOS"
+#define	OSA_ARCH	"NES"
+
+#define	LIB6502START	LIBSTART
+#define	LIB6502_NONET
+#define	LIB6502_ZMEM	LIBZMEM
+#ifndef ENVSHARED
+#define	LIB6502_TASKMEM
+#endif
+
+	.zero
+lzero
+	.data
+ldata
+	.text
+ltext
+
+Memstart  =HEAPSTART
+Memend	  =$8000		/* FORK ignores the size */
+Zerostart =PROGZERO
+
+#include "lib6502/lib6502.a65"
+
+	.zero
+	.assert *-lzero <= PROGZERO-$64, "too much zero page used"
+	.data
+	.assert *-ldata <= LIBDATA, "too much RAM used"
+	.text
+	.dsb ltext+$2000-*, $ff

@@ -10,7 +10,8 @@
  *		rts				; passed
  *	#include "ktestend.i65"
  *
- * It fills the three ROM banks from $8000 to $dfff.
+ * It fills the three ROM banks from $8000 to $dfff. With KTEST_LIB defined before,
+ * the last one of them has lib6502 instead, see librom.a65.
  *
  *	.zero	from $0040
  *	.data	from $0780, the status block and what else has to be in internal

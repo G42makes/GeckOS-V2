@@ -1,0 +1,524 @@
+/*
+ * lib6502: memory, environment variables, paths, pipes, threads and signals.
+ * Several tasks use it at the same time, and more than once, so that they also
+ * get RAM banks that other tasks have used before.
+ */
+
+#define	KTEST_LIB
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"klib")
+	PROGRAMS_END
+
+#include "forklib.i65"
+
+#define	LIB6502	LIBSTART
+#include "fdefs.i65"
+#include "lib6502.i65"
+
+t_name	.asc "klib",0
+
+#define	CHDIR(name)	\
+	lda #<(name):	\
+	ldy #>(name):	\
+	jsr setpath
+#define	CHECKPATH(name)	\
+	lda #<(name):	\
+	ldy #>(name):	\
+	jsr checkpath
+
+#define	ROUNDS		3
+#define	CODE		$35		/* return code of the children */
+#define	PIPELEN		1000		/* more than a stream can hold */
+
+/* what the library allocates for a task, LT_SLEN and the headers of two blocks */
+#define	TASKLEN		(446+8+8)
+
+	.zero
+first1	.dsb 2*MAXNTASKS	; two blocks of each task, for (first1,x)
+second1	.dsb 2*MAXNTASKS
+ptr1	.dsb 2
+newlen	.dsb 2			; the same for all tasks
+
+	.data
+rounds	.dsb 1
+ended	.dsb 1			; children
+usr1	.dsb 1
+rfile	.dsb 1
+wfile	.dsb 1
+sent	.dsb 2
+path	.dsb 12
+	.text
+
+test	.(
+	lda #<400
+	sta newlen
+	lda #>400
+	sta newlen+1
+
+	; the first call makes this a task of the library
+	lda #<v_name
+	ldy #>v_name
+	jsr getenv
+	sta ptr1
+	tya
+	ora ptr1
+	bne badenv
+	lda #<v_main
+	ldy #>v_main
+	jsr putenv
+	bcs badenv
+
+	jsr paths
+	jsr badcalls
+	jsr memory
+	jsr signals
+	jsr thread_pipe
+
+	lda #<child_end
+	ldy #>child_end
+	ldx #SIG_CHLD
+	jsr signal
+	bcs badsig
+	lda #0
+	sta rounds
+round	lda #0
+	sta ended
+	ldy #RUNTASKS-1
+fork	tya
+	pha
+	START(child)
+	pla
+	tay
+	bcs badfork
+	dey
+	bne fork
+	jsr memory
+wait	jsr yield
+	lda ended
+	cmp #RUNTASKS-1
+	bne wait
+	inc rounds
+	lda rounds
+	cmp #ROUNDS
+	bne round
+
+	lda #"m"		; still the value of this task
+	jsr checkenv
+	jmp large		; and everything is free
+
+badenv	FAIL(1)
+badsig	FAIL(2)
+badfork	FAIL(3)
+	.)
+
+child_end .(
+	cmp #CODE
+	bne bad
+	inc ended
+	rts
+bad	FAIL(4)
+	.)
+
+child	.(
+	jsr begin
+	lda #<v_name
+	ldy #>v_name
+	jsr getenv
+	sta sent		; other tasks write zero only
+	cpy #0
+	bne bad
+	lda #<v_child
+	ldy #>v_child
+	jsr putenv
+	bcs bad
+	jsr memory
+	jsr memory
+	lda #"c"
+	jsr checkenv
+#ifndef ENVSHARED
+	jsr large
+#endif
+	lda #CODE
+	jmp term
+bad	FAIL(5)
+	.)
+
+v_name	.asc "WHO",0
+v_main	.asc "WHO=main",0
+v_child	.asc "WHO=child",0
+
+/* the variable has to start with AC */
+checkenv .(
+	pha
+	lda #<v_name
+	ldy #>v_name
+	jsr getenv
+	jsr me
+	sta first1,x
+	tya
+	sta first1+1,x
+	pla
+	cmp (first1,x)
+	bne bad
+	rts
+bad	FAIL(6)
+	.)
+
+/* XR = 2 * number of the task; keeps AC and YR */
+me	.(
+	pha
+	tya
+	pha
+	jsr GETPID
+	txa
+	ldx #<-1
+	sec
+div	inx
+	sbc #TASKSTEP/2
+	bcs div
+	pla
+	tay
+	pla
+	rts
+	.)
+
+/* two blocks keep their contents while one changes its size */
+memory	.(
+	lda #100
+	ldy #0
+	jsr malloc
+	bcs bad1
+	jsr me
+	sta first1,x
+	tya
+	sta first1+1,x
+	jsr fill
+	jsr yield
+
+	lda #200
+	ldy #0
+	jsr malloc
+	bcs bad1
+	jsr me
+	sta second1,x
+	tya
+	sta second1+1,x
+	txa
+	clc
+	adc #second1-first1
+	tax
+	jsr fill
+	jsr yield
+
+	jsr me
+	lda first1,x
+	ldy first1+1,x
+	ldx #newlen
+	jsr realloc
+	bcs bad2
+	jsr me
+	sta first1,x
+	tya
+	sta first1+1,x
+	jsr check
+
+	jsr me
+	txa
+	clc
+	adc #second1-first1
+	tax
+	jsr check
+
+	jsr me
+	lda first1,x
+	ldy first1+1,x
+	jsr mfree
+	bcs bad3
+	jsr me
+	lda first1,x		; it is not allocated any more
+	ldy first1+1,x
+	jsr mfree
+	bcc bad3
+	jsr me
+	lda second1,x
+	ldy second1+1,x
+	jsr mfree
+	bcs bad3
+	rts
+
+bad1	FAIL(7)
+bad2	FAIL(8)
+bad3	FAIL(9)
+
+/* fill or check 100 bytes at (first1,x), with values of this task and block */
+fill	ldy #100
+f1	jsr value
+	sta (first1,x)
+	jsr next
+	dey
+	bne f1
+	beq back		; always
+
+check	ldy #100
+c1	jsr value
+	cmp (first1,x)
+	bne bad4
+	jsr next
+	dey
+	bne c1
+back	lda first1,x
+	sec
+	sbc #100
+	sta first1,x
+	bcs same
+	dec first1+1,x
+same	rts
+bad4	FAIL(10)
+
+value	txa
+	asl
+	asl
+	asl
+	sta t_a
+	tya
+	clc
+	adc t_a
+	rts
+
+next	inc first1,x
+	bne same
+	inc first1+1,x
+	rts
+	.)
+
+/* the free memory of a task is one block; failed calls do not keep the lock */
+large	.(
+	clc
+	jsr SBRK
+	tay			; all of the heap
+	dey
+	lda #<$100-HEAPSTART-TASKLEN
+	pha
+	tya
+	sec
+	sbc #>HEAPSTART+TASKLEN-1
+	tay
+	pla
+	jsr malloc
+	bcs bad
+	pha
+	tya
+	pha
+	lda #1
+	ldy #0
+	jsr malloc
+	bcc bad
+	pla
+	tay
+	pla
+	jsr mfree
+	bcs bad
+
+	lda #20
+	ldy #0
+	jsr malloc
+	bcs bad
+	pha
+	tya
+	pha
+	lda #>$3000		; more than there is
+	sta newlen+1
+	pla
+	tay
+	pla
+	pha
+	tax
+	tya
+	pha
+	txa
+	ldx #newlen
+	jsr realloc
+	bcc bad
+	lda #>400
+	sta newlen+1
+	pla
+	tay
+	pla
+	jsr mfree		; the block is still there
+	bcs bad
+	rts
+bad	FAIL(11)
+	.)
+
+paths	.(
+	CHDIR(p1)
+	CHDIR(p2)
+	CHDIR(p3)
+	CHECKPATH(r1)
+	CHDIR(p4)		; replaces the path
+	CHECKPATH(r2)
+	lda #<path
+	ldy #>path
+	ldx #3
+	jsr cwd			; too short
+	bcc bad
+	rts
+bad	FAIL(12)
+
+p1	.asc "/a/bcd",0
+p2	.asc "..",0
+p3	.asc "e",0
+p4	.asc "/x",0
+r1	.asc "a:/a/e",0
+r2	.asc "a:/x",0
+
+&setpath jsr chdir
+	bcs bad
+	rts
+
+&checkpath
+	sta ptr1
+	sty ptr1+1
+	lda #<path
+	ldy #>path
+	ldx #12
+	jsr cwd
+	bcs bad5
+	ldy #<-1
+loop	iny
+	lda (ptr1),y
+	cmp path,y
+	bne bad5
+	cmp #0
+	bne loop
+	rts
+bad5	lda path+2
+	ldx path+3
+	ldy path+4
+	FAIL(13)
+	.)
+
+/* there are no files, but errors must not keep locks. So do all of it twice. */
+badcalls .(
+	jsr twice
+twice	lda #<name
+	ldy #>name
+	ldx #7			; no such mode
+	jsr fopen
+	bcc bad
+	lda #<name
+	ldy #>name
+	ldx #OPEN_RD
+	jsr fopen
+	bcc bad
+	lda #<name
+	ldy #>name
+	jsr fopendir
+	bcc bad
+	lda #<name
+	ldy #>name
+	ldx #0			; no such command
+	jsr fcmd
+	bcc bad
+	lda #<name
+	ldy #>name
+	ldx #FC_DELETE
+	jsr fcmd
+	bcc bad
+	rts
+bad	FAIL(16)
+name	.asc "x",0
+	.)
+
+/* a signal to this task itself calls the handler */
+signals	.(
+	lda #0
+	sta usr1
+	lda #<handler
+	ldy #>handler
+	ldx #SIG_USR1
+	jsr signal
+	bcs bad
+	jsr getpid
+	txa
+	ldy #0
+	ldx #SIG_USR1
+	jsr sendsignal
+	bcs bad
+wait	jsr yield
+	lda usr1
+	beq wait
+	rts
+handler	inc usr1
+	rts
+bad	FAIL(14)
+	.)
+
+/* a thread writes into a pipe, this one reads until it is closed */
+thread_pipe .(
+	jsr pipe
+	bcs bad
+	stx rfile
+	sty wfile
+	lda #<writer
+	ldy #>writer
+	jsr forkthread
+	bcs bad
+	lda #0
+	tay
+	sta ptr1
+	sta ptr1+1
+loop	ldx rfile
+	sec
+	jsr fgetc
+	bcs eof
+	cmp ptr1
+	bne bad
+	inc ptr1
+	bne loop
+	inc ptr1+1
+	bne loop		; always
+eof	cmp #E_EOF
+	bne bad
+	lda ptr1
+	cmp #<PIPELEN
+	bne bad
+	lda ptr1+1
+	cmp #>PIPELEN
+	bne bad
+	ldx rfile
+	jsr fclose
+	bcs bad
+	ldx rfile
+	sec
+	jsr fgetc
+	bcc bad			; it is closed
+	rts
+bad	FAIL(15)
+
+writer	lda #0
+	sta sent
+	sta sent+1
+wloop	ldx wfile
+	lda sent
+	sec
+	jsr fputc
+	bcs bad
+	inc sent
+	bne w1
+	inc sent+1
+w1	lda sent
+	cmp #<PIPELEN
+	bne wloop
+	lda sent+1
+	cmp #>PIPELEN
+	bne wloop
+	ldx wfile
+	jsr fclose
+	bcs bad
+	lda #0
+	jmp term
+	.)
+
+#include "ktestend.i65"
