@@ -72,13 +72,16 @@
 #undef	MAP_ZERO
 
 /*
- * Console. TVs do not show the first and the last of the 30 rows. The colors
- * are those of the PPU: $0f is black, $30 white, $2a green, $28 yellow.
+ * Console. TVs do not show the first and the last of the 30 rows.
+ *
+ * CON_TXTCOL is the color of the text and CON_BGCOL that of the background, as
+ * numbers of PPU colors: $27 amber, $3a light green, $2a green, $30 white,
+ * $0f black. See CONSOLE in doc/nes.p.adoc for more. Do not use $0d.
  */
 #define	CON_ROWS	28
 #define	CON_TOP		1		/* rows left empty above */
 #define	CON_BGCOL	$0f
-#define	CON_TXTCOL	$3a
+#define	CON_TXTCOL	$27
 
 /* PPU, APU and input registers */
 #define	PPUCTRL		$2000
