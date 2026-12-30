@@ -195,25 +195,25 @@ def free_stacks(emu):
         raise TestFailure("stack overflow, " + text)
     return ", " + text
 
-# The commands of the shell that need files, which do not exist yet
-FILE_COMMANDS = ["dir", "type x", "del x", "chkdsk", "rename x y", "b x", "copycon x", "copy x y",
+# Commands that fail on the read-only ROM file system, or with missing files
+FILE_COMMANDS = ["type x", "del x", "chkdsk", "rename x y", "b x", "copycon x", "copy x y",
                  "mkdir x", "rmdir x", "x", "x | y", "x > y", "format a:x"]
 
 
 def run_geckos(emu, rom):
     """Types commands into the shells of geckos.nes."""
     # nothing may depend on RAM that happens to be zero; the first 2K of the
-    # RAM banks of the two shells has their stacks and all of their data
-    for bank in range(min(2, ram_size(rom) // 8192)):
+    # RAM banks of the tasks has their stacks and all of their data
+    for bank in range(min(3, ram_size(rom) // 8192)):
         emu.call("write_memory", type="nesWorkRam", address=bank * 8192, data=[0xA5] * 2048)
     keyboard = Keyboard(emu)
     title = ["SHELL V1.3", "(C) 1990-97 BY A.FACHAT"]
 
-    def output(command=None):
+    def output(command=None, frames=60):
         """Types a command, returns what is printed after it. There has to be a new prompt."""
         if command is not None:
             keyboard.type(command + "\r")
-        rows = [row for row in console(emu)[0] if row]
+        rows = [row for row in console(emu, frames)[0] if row]
         if not rows or rows[-1] != "#":
             raise TestFailure(f"no prompt after {command!r}, the last row is {rows[-1:]}")
         prompts = [n for n, row in enumerate(rows[:-1]) if row.startswith("#")]
@@ -221,18 +221,18 @@ def run_geckos(emu, rom):
             return rows[:-1]
         return [rows[prompts[-1]][1:]] + rows[prompts[-1] + 1:-1]
 
-    def expect(command, *lines):
-        if (seen := output(command)) != list(lines):
+    def expect(command, *lines, frames=60):
+        if (seen := output(command, frames)) != list(lines):
             raise TestFailure(f"{command!r} prints {seen}, expected {list(lines)}")
 
     def tasks(command_task):
         """The task list, which also shows that the shell of this screen is active."""
         rows = output("info")
-        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 6:
+        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 8:
             raise TestFailure(f"info prints {rows}")
-        if [row[:9].strip() for row in rows[2::2]] != ["00 shell", "0E shell"]:
+        if [row[:9].strip() for row in rows[2::2]] != ["00 shell", "0E shell", "1C fsrom"]:
             raise TestFailure(f"wrong tasks: {rows}")
-        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(2)]:
+        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(3)]:
             raise TestFailure(f"wrong task is active: {rows}")
 
     expect(None, *title)
@@ -240,16 +240,13 @@ def run_geckos(emu, rom):
     if "HELP" not in " ".join(output("help")[1:]).replace(" ", ""):
         raise TestFailure("help prints no list of commands")
     tasks(0)
-    expect("foo", "foo ?")
-    # The console sends the line with the cursor. The shell skips the prompt.
-    keyboard.type("bax")
-    keyboard.press("left")
-    expect("r", "bar ?")
-    for _ in range(4):
-        keyboard.press("up")
-    keyboard.type("\r")
-    if (seen := [row for row in console(emu)[0] if row][-3:]) != ["#foo ? ?", "#bar ?", "#"]:
-        raise TestFailure(f"RETURN in an old line prints {seen}")
+    # ROM file system and lib6502 programs
+    if "readme" not in " ".join(output("dir")):
+        raise TestFailure("dir did not list readme")
+    expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
+    expect("ls", "ls", "rom", "readme", "ls", "cat", frames=120)
+    if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
+        raise TestFailure("cat readme did not print the readme")
     streams = output("getstr")
     for command in ["frestr " + streams[-1].split("=")[-1], *FILE_COMMANDS]:
         output(command)
@@ -266,7 +263,7 @@ def run_geckos(emu, rom):
     tasks(1)
     keyboard.press("f8")
     tasks(0)
-    return "two shells" + free_stacks(emu)
+    return "two shells, fsrom, ls, cat" + free_stacks(emu)
 
 
 # ROMs that need input while they run

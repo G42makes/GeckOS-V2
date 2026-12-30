@@ -96,7 +96,7 @@
 #define	LIBSTART	$c00f		/* jump table, in the last switched bank */
 #define	LIBZMEM		$07c0		/* 64 bytes, for all tasks */
 #define	LIBDATA		$80		/* from RAMSTART */
-#define	PROGZERO	$88
+#define	PROGZERO	$8c
 #ifdef ENVSHARED
 #define	HEAPSTART	$6600
 #else
