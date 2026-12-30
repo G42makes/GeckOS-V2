@@ -122,6 +122,28 @@ def read_label(emu, name, length=1):
     return data["bytes"]
 
 
+def stack_use(emu, rom):
+    """Free bytes of the stacks after a kernel test, see ktests/ktestlib.i65."""
+    with open(os.path.splitext(rom)[0] + ".mlb") as f:
+        if ":stackinfo\n" not in f.read():
+            return ""
+    fill, threads, size = read_label(emu, "stackinfo", 3)
+    page = emu.call("read_memory", address=0x100, length=256, type="nesInternalRam",
+                    format="bytes")["bytes"]
+
+    def free(stack):
+        return next((n for n, byte in enumerate(stack) if byte != fill), len(stack))
+
+    system = free(page[threads * size:])
+    # three bytes at the end of a thread that never ran are not filled
+    used = [free(page[n * size:(n + 1) * size]) for n in range(threads)]
+    used = [n for n in used if n != size - 3]
+    text = f"free stack: threads {' '.join(map(str, used))}, system {system}"
+    if min(used + [system]) == 0:
+        raise TestFailure("stack overflow, " + text)
+    return ", " + text
+
+
 def screenshot(emu, rom):
     path = os.path.splitext(rom)[0] + ".png"
     emu.call("advance_frame", frames=2)     # let the result appear
@@ -170,7 +192,7 @@ def run(emu, rom):
         raise TestFailure(f"unknown state ${result:02X}")
     if name in EXPECT_FAIL:
         raise TestFailure("passed, but has to fail")
-    return detail or f"{outcome['framesAdvanced']} frames"
+    return (detail or f"{outcome['framesAdvanced']} frames") + stack_use(emu, rom)
 
 
 def main():

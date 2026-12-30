@@ -1,0 +1,123 @@
+/*
+ * A client sends messages to a server, which sends each one back inverted. The
+ * semaphore that protects PCBUF goes along with the message.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kmsg")
+	PROGRAM(server,"server")
+	PROGRAMS_END
+
+t_name	.asc "kmsg",0
+
+#define	MESSAGES	20
+#define	LENGTH		16
+
+	.data
+srv	.dsb 1			; task ID of the server
+count	.dsb 1
+	.text
+
+test	.(
+	clc			; nothing there yet
+	jsr RECEIVE
+	bcc badnone
+	cmp #E_NOTX
+	bne badnone
+
+wait	jsr YIELD
+	lda srv
+	beq wait
+
+loop	ldx #SEM_SENDBUF
+	sec
+	jsr PSEM2
+	bcs badsem
+	ldy #LENGTH-1
+fill	tya
+	clc
+	adc count
+	sta PCBUF,y
+	dey
+	bpl fill
+
+	lda count
+	ldx srv
+	ldy #LENGTH
+	jsr SEND
+	bcs badsend
+
+	ldx srv
+	sec
+	jsr XRECEIVE
+	bcs badrecv
+	cpx srv
+	bne badrecv
+	cpy #LENGTH
+	bne badrecv
+	eor #$ff		; the message type
+	cmp count
+	bne badtype
+	ldy #LENGTH-1
+check	tya
+	clc
+	adc count
+	eor #$ff
+	cmp PCBUF,y
+	bne baddata
+	dey
+	bpl check
+
+	ldx #SEM_SENDBUF	; only works for the owner
+	jsr VSEM
+	bcs badown
+	inc count
+	lda count
+	cmp #MESSAGES
+	bne loop
+	rts
+
+badnone	FAIL(1)
+badsem	FAIL(2)
+badsend	FAIL(3)
+badrecv	FAIL(4)
+badtype	FAIL(5)
+baddata	FAIL(6)
+badown	FAIL(7)
+	.)
+
+server	.(
+	jsr GETPID
+	stx srv
+loop	sec
+	jsr RECEIVE
+	bcs bad
+	cpx #0			; from the client, task 0
+	bne bad
+	cpy #LENGTH
+	bne bad
+	pha
+	ldx #SEM_SENDBUF	; came with the message; only the owner can
+	jsr VSEM		; release it
+	bcs bad
+	ldx #SEM_SENDBUF	; the client waits, so nobody else takes it
+	clc
+	jsr PSEM2
+	bcs bad
+	ldy #LENGTH-1
+invert	lda PCBUF,y
+	eor #$ff
+	sta PCBUF,y
+	dey
+	bpl invert
+	pla
+	eor #$ff
+	ldx #0
+	ldy #LENGTH
+	jsr SEND
+	bcc loop
+bad	FAIL(8)
+	.)
+
+#include "ktestend.i65"

@@ -1,0 +1,120 @@
+/*
+ * Two tasks share a resource using a semaphore. They hold it for longer than a
+ * time slice, so without the semaphore both would be inside at the same time.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"ksem")
+	PROGRAM(worker,"worker")
+	PROGRAMS_END
+
+t_name	.asc "ksem",0
+
+#define	TURNS	10
+
+	.data
+sem	.dsb 1
+go	.dsb 1
+inside	.dsb 1
+total	.dsb 1
+	.text
+
+test	.(
+	jsr GETSEM
+	bcs badget
+	stx sem
+
+	clc			; free, so it can be taken
+	jsr PSEM2
+	bcs badtake
+	ldx sem			; but only once
+	clc
+	jsr PSEM2
+	bcc badtwice
+	cmp #E_SEMSET
+	bne badtwice
+	ldx sem
+	jsr VSEM
+	bcs badfree
+
+	inc go
+	ldy #TURNS
+loop	jsr turn
+	dey
+	bne loop
+wait	jsr YIELD
+	lda total
+	cmp #2*TURNS
+	bne wait
+
+	ldx sem			; nobody has it any more
+	clc
+	jsr PSEM2
+	bcs badend
+	ldx sem
+	jsr VSEM
+	ldx sem
+	jsr FRESEM
+	bcs badend
+	rts
+
+badget	FAIL(1)
+badtake	FAIL(2)
+badtwice FAIL(3)
+badfree	FAIL(4)
+badend	FAIL(5)
+	.)
+
+worker	.(
+wait	jsr YIELD
+	lda go
+	beq wait
+	ldy #TURNS
+loop	jsr turn
+	dey
+	bne loop
+	lda #0
+	jmp TERM
+	.)
+
+/* use the resource once; keeps YR */
+turn	.(
+	tya
+	pha
+	lda #$55		; the kernel keeps AC while YIELD waits, PSEM2
+	jsr YIELD		; must not return this old value
+	ldx sem
+	sec
+	jsr PSEM2
+	bcs badpsem
+	cmp #E_OK
+	bne badcode
+
+	lda inside
+	bne taken
+	inc inside
+	ldy #100		; 128000 cycles, more than three ticks
+	ldx #0
+hold	inx
+	bne hold
+	dey
+	bne hold
+	dec inside
+	bne taken
+	inc total
+
+	ldx sem
+	jsr VSEM
+	bcs badvsem
+	pla
+	tay
+	rts
+
+badpsem	FAIL(6)
+badcode	FAIL(7)
+taken	FAIL(8)
+badvsem	FAIL(9)
+	.)
+
+#include "ktestend.i65"
