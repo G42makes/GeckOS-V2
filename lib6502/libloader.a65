@@ -738,6 +738,38 @@ mtxt	.asc "main",0
  * first is a simple and basic implementation of fgetb, just using fgetc
  */
 
+#ifdef STREAM_BLOCKS
+/* a/y has to be in the zero page, and is changed */
+fgetb	.(
+	.data
+block	.byt 0
+file	.byt 0
+	.text
+	sta block
+	tay
+	lda $0002,y
+	ora $0003,y
+	beq ende
+	jsr checkfd_r
+	bcs end
+	stx file
+loop	ldx file
+	ldy block
+	lda #SC_GETB
+	jsr STRCMD
+	bcc more
+	cmp #E_SEMPTY
+	bne end
+	jsr YIELD
+	jmp loop
+more	ldy block
+	lda $0002,y
+	ora $0003,y
+	bne loop
+ende	clc
+end	rts
+	.)
+#else
 fgetb	.(
 	.zero 
 p	.word 0
@@ -788,6 +820,7 @@ ende	clc
 end
 	rts
 	.)
+#endif
 
 #ifdef DEBUG
 ehexout	.(

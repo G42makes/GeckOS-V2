@@ -175,6 +175,8 @@
 #define   SC_FGPID  13		/* attach the PID of the foreground process */
 #define   SC_FGSIG  14		/* send a signal to the PID of the attached foreground process */
 #define   SC_GETFGPID 15	/* get the foreground PID attached to a stream (returned in YR) */
+#define   SC_GETB   16		/* like GETC and PUTC for many bytes, only with STREAM_BLOCKS. YR is the */
+#define   SC_PUTB   17		/* zero page address of the memory address and the length (2 bytes each) */
 
 #define	  SCE_PULL  %10000000	/* reader pulls */
 #define	  SCE_PUSH  %01000000	/* writer pushes */
