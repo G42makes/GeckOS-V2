@@ -1,0 +1,107 @@
+/*
+ * The timer switches between tasks that never call the kernel. All five tasks
+ * that the kernel can hold run at the same time. Each one checks its registers
+ * and its stack, and all have to get about the same share of time.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"ktask")
+	PROGRAM(spin,"spin1")
+	PROGRAM(spin,"spin2")
+	PROGRAM(spin,"spin3")
+	PROGRAM(spin,"spin4")
+	PROGRAMS_END
+
+t_name	.asc "ktask",0
+
+#define	TASKSTEP	14	/* distance of the task IDs, TT_SLEN */
+#define	ROUNDS		$20	/* high byte of the number of loops, each has
+				   about 90 cycles: several time slices */
+
+	.data
+cntlo	.dsb MAXNTASKS*TASKSTEP
+	.bss
+cnthi	.dsb MAXNTASKS*TASKSTEP
+ref	.dsb MAXNTASKS*TASKSTEP
+	.text
+
+/* XR is the task ID, everything else is derived from it */
+spin	.(
+	lda #0
+	sta cntlo,x
+	sta cnthi,x
+	txa
+	pha
+	eor #$a5
+	tay
+	txa
+	eor #$5a
+loop	inc cntlo,x
+	bne same
+	inc cnthi,x
+same	sta ref,x
+	txa
+	eor #$5a
+	cmp ref,x
+	bne bada
+	tya
+	eor #$a5
+	sta ref,x
+	txa
+	cmp ref,x
+	bne bady
+	pla
+	pha
+	cmp ref,x
+	bne badsp
+	txa
+	eor #$5a
+	jmp loop
+
+bada	FAIL(1)
+bady	FAIL(2)
+badsp	FAIL(3)
+	.)
+
+test	.(
+	ldx #TASKSTEP		; the others have not run yet
+	lda #0
+clear	sta cnthi,x
+	inx
+	cpx #MAXNTASKS*TASKSTEP
+	bne clear
+
+	; wait until the slowest task has done enough
+wait	ldx #TASKSTEP
+	lda #ROUNDS
+next	cmp cnthi,x
+	beq ready
+	bcs wait
+ready	jsr nextid
+	bcc next
+
+	; no task got more than half again as much
+	ldx #TASKSTEP
+	lda #ROUNDS*3/2
+fair	cmp cnthi,x
+	bcc unfair
+	jsr nextid
+	bcc fair
+	rts
+
+unfair	lda cnthi,x
+	FAIL(4)
+
+/* next task ID in XR, C=1 after the last one; keeps AC */
+nextid	pha
+	txa
+	clc
+	adc #TASKSTEP
+	tax
+	pla
+	cpx #MAXNTASKS*TASKSTEP
+	rts
+	.)
+
+#include "ktestend.i65"

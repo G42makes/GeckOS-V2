@@ -6,7 +6,7 @@
 #include "ktestlib.i65"
 
 	DEVICE(devices,"devices")
-	PROGRAM(run_test,"kboot")
+	PROGRAM(ktest_main,"kboot")
 	PROGRAMS_END
 
 t_name	.asc "kboot",0
@@ -56,10 +56,10 @@ test	.(
 	cmp #TTS_RUN
 	bne badinfo
 	lda PCBUF+TN_EXECADDR
-	cmp #<run_test
+	cmp #<ktest_main
 	bne badaddr
 	lda PCBUF+TN_EXECADDR+1
-	cmp #>run_test
+	cmp #>ktest_main
 	bne badaddr
 	ldy #0
 name	lda PCBUF+TN_NAME,y

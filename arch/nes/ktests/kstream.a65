@@ -1,0 +1,126 @@
+/*
+ * One task sends 1000 bytes to another one through a stream, which holds only
+ * 63 of them at a time.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kstream")
+	PROGRAM(writer,"writer")
+	PROGRAMS_END
+
+t_name	.asc "kstream",0
+
+#define	BYTES	1000
+
+	.data
+stream	.dsb 1
+go	.dsb 1
+rcount	.dsb 2
+wcount	.dsb 2
+	.text
+
+test	.(
+	jsr GETSTR
+	bcs badget
+	stx stream
+	jsr GETC		; still empty
+	bcc badempty
+	cmp #E_SEMPTY
+	bne badempty
+
+	inc go
+loop	ldx stream
+	jsr GETC
+	bcc data
+	cmp #E_SEMPTY
+	bne ended
+	jsr YIELD
+	jmp loop
+data	tay			; every byte in order
+	lda rcount
+	eor rcount+1
+	sta tmp
+	cpy tmp
+	bne baddata
+	inc rcount
+	bne loop
+	inc rcount+1
+	jmp loop
+
+ended	cmp #E_EOF		; the writer is done, nothing is missing
+	bne badeof
+	lda rcount
+	cmp #<BYTES
+	bne badlen
+	lda rcount+1
+	cmp #>BYTES
+	bne badlen
+
+	ldx stream		; without a reader, writing is an error
+	lda #SC_NUL
+	jsr STRCMD
+	ldx stream
+	lda #"x"
+	jsr PUTC
+	bcc badnul
+	cmp #E_NUL
+	bne badnul
+
+	; the stream is free again, so all of them can be allocated
+	ldy #ANZSTRM
+all	jsr GETSTR
+	bcs badall
+	dey
+	bne all
+	jsr GETSTR
+	bcc badall
+	cmp #E_NOSTR
+	bne badall
+	rts
+
+badget	FAIL(1)
+badempty FAIL(2)
+baddata	FAIL(3)
+badeof	FAIL(4)
+badlen	ldx rcount
+	ldy rcount+1
+	FAIL(5)
+badnul	FAIL(6)
+badall	FAIL(7)
+	.)
+
+writer	.(
+wait	jsr YIELD
+	lda go
+	beq wait
+loop	lda wcount
+	eor wcount+1
+	ldx stream
+	jsr PUTC
+	bcc sent
+	cmp #E_SFULL
+	bne badput
+	jsr YIELD
+	jmp loop
+sent	inc wcount
+	bne same
+	inc wcount+1
+same	lda wcount
+	cmp #<BYTES
+	bne loop
+	lda wcount+1
+	cmp #>BYTES
+	bne loop
+
+	ldx stream
+	lda #SC_EOF
+	jsr STRCMD
+	bcs badput
+	lda #0
+	jmp TERM
+
+badput	FAIL(8)
+	.)
+
+#include "ktestend.i65"

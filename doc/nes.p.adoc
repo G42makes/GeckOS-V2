@@ -5,7 +5,7 @@
 nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
-This port is work in progress. The kernel starts and runs a program, but there
+This port is work in progress. The kernel runs several tasks, but there
 are no console and keyboard devices, no lib6502 and no shell yet. There is
 support code for the cartridge mapper and the keyboard, and there are test ROMs
 that run automatically in an emulator.
@@ -21,7 +21,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `5 of 5 tests ok`.
+The last line of the output has to be `10 of 10 tests ok`.
 
 == SETUP
 
@@ -82,8 +82,20 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   default, see below.
 | kboot | the kernel registers a device, starts a program as a task, and calls
   the device from the timer interrupt at the right rate
+| ktask | the timer switches between five tasks that never call the kernel
+| ksem | two tasks share a resource using a semaphore
+| kstream | a task sends 1000 bytes to another one through a stream
+| kmsg | SEND and RECEIVE between two tasks
+| kfork | FORK, FORKT, KILL and TERM, and everything is free again afterwards
 | fail | fails on purpose, to show that failures are noticed
 |===
+
+The tests of the kernel also show how much of the stacks was never used, first for
+each thread and then for the system stack. A stack that is used up is a failure:
+
+----
+ok    build/fme7-512/kstream.nes: 32 frames, free stack: threads 24 30, system 44
+----
 
 A failure looks like this, with the code of the failed check, the registers at
 that point and a picture of the screen:

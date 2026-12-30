@@ -1,0 +1,251 @@
+/*
+ * Tasks and threads are started while the system runs, and what they used is
+ * free again after they end.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kfork")
+	PROGRAMS_END
+
+t_name	.asc "kfork",0
+
+#define	REPEAT	12		/* more than there are tasks and threads */
+
+	.data
+count	.dsb 1
+flag	.dsb 1
+gate	.dsb 1
+sem	.dsb 1
+child	.dsb 1
+orphan	.dsb 1
+	.text
+
+/* start a task; arguments and results as for FORK */
+#define	START(address)	\
+	lda #<(address):	\
+	ldy #>(address):	\
+	jsr start
+
+test	.(
+	; one task after the other, each returns a different code
+	jsr GETSEM
+	bcs badsem
+	stx sem
+tasks	START(quick)
+	bcs badfork
+	stx child
+	jsr reap
+	cmp count
+	bne badcode
+	cpx child
+	bne badcode
+	ldx sem			; the task ended while it had the semaphore
+	clc
+	jsr PSEM2
+	bcs badsem
+	ldx sem
+	jsr VSEM
+	inc count
+	lda count
+	cmp #REPEAT
+	bne tasks
+
+	; as many as possible at the same time, one more is an error
+	lda #0
+	sta gate
+	ldy #MAXNTASKS-1
+fill	tya
+	pha
+	START(waiter)
+	pla
+	tay
+	bcs badfill
+	dey
+	bne fill
+	START(waiter)
+	bcc badfull
+	cmp #E_NOTASK
+	bne badfull
+	ldx #SEM_SENDBUF	; still belongs to this task
+	jsr VSEM
+	bcs badfull
+	inc gate
+	ldy #MAXNTASKS-1
+drain	jsr reap
+	dey
+	bne drain
+	jmp part2
+
+badsem	FAIL(1)
+badfork	FAIL(2)
+badcode	FAIL(3)
+badfill	FAIL(4)
+badfull	FAIL(5)
+
+	; end another task
+part2	START(forever)
+	bcs badend
+	stx child
+	lda #$99
+	jsr KILL
+	jsr reap
+	cmp #$99
+	bne badend
+	cpx child
+	bne badend
+
+	jmp part3
+badend	FAIL(6)
+
+	; a task that ends after its parent
+part3	lda #0
+	sta gate
+	START(parent)
+	bcs badend
+	jsr reap		; the parent
+	lda #<-SYSSEM		; the kernel once cleared a byte in the table of
+	sta sem			; the locks when such a task ended
+lock	ldx sem
+	sec
+	jsr LOCKSEM
+	bcs badorph
+	inc sem
+	lda sem
+	cmp #ANZSEM
+	bne lock
+	inc gate
+worphan	jsr YIELD
+	ldx orphan
+	sec
+	jsr GETINFO2
+	bcc worphan
+	lda #<-SYSSEM
+	sta sem
+locked	ldx sem
+	sec
+	jsr LOCKSEM
+	bcc badorph		; no longer locked
+	ldx sem
+	clc
+	jsr LOCKSEM
+	inc sem
+	lda sem
+	cmp #ANZSEM
+	bne locked
+
+	; threads
+	lda #0
+	sta count
+threads	lda #0
+	sta flag
+	lda #<thread
+	ldy #>thread
+	jsr FORKT
+	bcs badthr
+	cpx #0
+	beq badthr
+wthread	jsr YIELD
+	lda flag
+	beq wthread
+	inc count
+	lda count
+	cmp #REPEAT
+	bne threads
+	rts
+
+badorph	FAIL(7)
+badthr	FAIL(8)
+	.)
+
+/* wait for a child to end, returns its code in AC and its ID in XR; keeps YR */
+reap	.(
+	sec
+	jsr CHECKCHLD2
+	bcc done
+	jsr YIELD
+	jmp reap
+done	rts
+	.)
+
+start	.(
+	pha
+	tya
+	pha
+	ldx #SEM_SENDBUF
+	sec
+	jsr PSEM2
+	bcs bad
+	pla
+	sta PCBUF+FORK_ADDR+1
+	pla
+	sta PCBUF+FORK_ADDR
+	lda #$80
+	sta PCBUF+FORK_SIZE
+	lda #0
+	sta PCBUF+FORK_SHARED
+	sta PCBUF+FORK_PRIORITY
+	sta PCBUF+FORK_NAME+1
+	lda #"c"
+	sta PCBUF+FORK_NAME
+	lda #STDNUL
+	sta PCBUF+FORK_STDIN
+	sta PCBUF+FORK_STDOUT
+	sta PCBUF+FORK_STDERR
+	lda #$77
+	sta PCBUF+FORK_PAR
+	jmp FORK
+
+bad	FAIL(9)
+	.)
+
+/* A new task gets FORK_PAR in AC, and it owns PCBUF until it releases it. */
+begin	.(
+	cmp #$77
+	bne bad
+	ldx #SEM_SENDBUF
+	jsr VSEM
+	bcs bad
+	rts
+bad	FAIL(10)
+	.)
+
+quick	.(
+	jsr begin
+	ldx sem
+	clc
+	jsr PSEM2
+	bcs bad
+	lda count
+	jmp TERM
+bad	FAIL(11)
+	.)
+
+waiter	jsr begin
+waitend	.(
+loop	jsr YIELD
+	lda gate
+	beq loop
+	jmp TERM
+	.)
+
+forever	.(
+	jsr begin
+loop	jmp loop
+	.)
+
+parent	.(
+	jsr begin
+	START(waiter)
+	bcs bad
+	stx orphan
+	lda #0
+	jmp TERM
+bad	FAIL(12)
+	.)
+
+thread	inc flag
+	lda #0
+	jmp TERM
+
+#include "ktestend.i65"
