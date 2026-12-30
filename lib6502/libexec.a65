@@ -251,7 +251,32 @@ l2	jsr YIELD
 	jsr STRCMD
 	tya
 	and #SCE_PUSH
+#ifdef LIB_NOFORKCHECK	/* for ports without room for the check */
 	beq l2
+#else
+	bne loaded
+
+	ldx zth+1	; is the new task still there?
+	lda #JC_INFO
+	jsr JOBCMD
+	bcs gone
+	tya
+	bne l2
+gone	ldx zth		; it may have ended after it was started
+	lda #SC_ESTAT
+	jsr STRCMD
+	tya
+	and #SCE_PUSH
+	bne loaded
+	ldx zth
+	jsr FRESTR
+	ldx zth+1
+	ldy #0
+	lda #E_INT
+	sec
+	rts
+loaded
+#endif
 
 	ldx zth
 	jsr GETC
@@ -311,6 +336,11 @@ libfork .(		/* this is the routine where the new task is started */
 	pha
 ;.byt 2
 	jsr taskinit
+	; ending the task while it loads would leave the locks of the library set,
+	; so SIG_BRK has to wait
+	lda #SIGMASK-SIG_BRK
+	clc
+	jsr SETSIG
 ;.byt 2
 			; read cwd from parent
 	pla
@@ -389,6 +419,10 @@ noerr	lda #0
 
 	plp
 	bcs loaderr
+
+	lda #SIGMASK
+	clc
+	jsr SETSIG
 
 	lda #>term-1
 	pha

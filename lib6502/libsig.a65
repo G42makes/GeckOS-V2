@@ -45,7 +45,7 @@ l0	sta (zta),y
 	ldy #>rxsig
 	sec
 	jsr SETSIG
-	lda #SIG_USR1 | SIG_USR2 | SIG_CONT | /*SIG_SUSPEND |*/ SIG_BRK | SIG_CHLD
+	lda #SIGMASK
 	clc
 	jmp SETSIG
 	.)

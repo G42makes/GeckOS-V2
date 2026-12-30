@@ -48,6 +48,9 @@ zta	= TASKSAVE
 zth	= THREADSAVE
 zen	= ENVSAVE
 
+/* signals that a task gets, see libsig.a65. The kernel handles SIG_SUSPEND */
+#define	SIGMASK		(SIG_USR1+SIG_USR2+SIG_CONT+SIG_BRK+SIG_CHLD)
+
 #define	LSEM_MEM	%00000001	/* semaphore for mem subsystem */
 #define	LSEM_FILE	%00000010	/* semaphore for file subsystem */
 #define	LSEM_LOAD	%00000100	/* semaphore for o65 loader */

@@ -41,6 +41,7 @@
 	.(
 
 #define	LIBMEM_ALLOC_SBRK
+#define	LIB_NOFORKCHECK		/* no room for it, see libexec.a65 */
 
 Zerostart	=$40
 Memstart	=$0400
