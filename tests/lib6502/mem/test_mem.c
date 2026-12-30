@@ -257,6 +257,19 @@ static int realloc_failure(void)
 	CHECK(release(a)); CHECK(heap_ok());
 	return 1;
 }
+static int realloc_coalescing(void)
+{
+	int a, b, c;
+	CHECK(setup(0x64, 0x64));
+	a = alloc(80); b = alloc(80); CHECK(a > 0 && b > 0);
+	CHECK(alloc(40) > 0);
+	CHECK(release(a));
+	c = resize(b, 200); CHECK(c > b);
+	/* The old block and the free one before it are one block now. */
+	CHECK(heap_ok()); CHECK(alloc(80 + 8 + 80) == a);
+	CHECK(heap_ok());
+	return 1;
+}
 static int cleanup(void)
 {
 	int a, b, c;
@@ -358,6 +371,7 @@ int main(int argc, char **argv)
 		{"realloc growth and data", realloc_grow, 0},
 		{"realloc page boundary", realloc_page_boundary, 0},
 		{"realloc failure preserves old block", realloc_failure, 0},
+		{"realloc coalescing", realloc_coalescing, 0},
 		{"process cleanup", cleanup, 0},
 		{"grow free tail", grow_free_tail, 1},
 		{"use extra granted pages", grow_extra_pages, 1},

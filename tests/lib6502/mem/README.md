@@ -21,7 +21,7 @@ allocator or its documented API and cause the test command to fail.
 
 ## Test cases
 
-The first ten cases run against both the fixed-heap (`fixed`) and
+The first eleven cases run against both the fixed-heap (`fixed`) and
 SBRK-enabled (`grow`) builds. The remaining five run only against `grow`.
 Each case starts with a fresh heap at `$6000` and PID 7; heap ends and
 limits below are exclusive, page-aligned addresses. Cases stop at their
@@ -83,7 +83,12 @@ an internal consistency check, not a proof that every byte is accounted for.
    expect `E_NOMEM`. Verify all original bytes remain intact, then free the
    original block and check the heap.
 
-10. **process cleanup** (`cleanup`): Allocate two 50-byte blocks as PID 7
+10. **realloc coalescing** (`realloc_coalescing`): Free an 80-byte block, then
+    grow the 80-byte block behind it to 200 bytes, which moves it. Check that
+    the old block is merged with the free one before it, by allocating their
+    combined 168 bytes at the address of the first one.
+
+11. **process cleanup** (`cleanup`): Allocate two 50-byte blocks as PID 7
     and one as PID 8. Clean PID 7 while preserving its second address: the
     first must be invalid and the preserved block must still be freeable.
     Clean PID 8, verify its block is invalid, and check the full 1,016-byte

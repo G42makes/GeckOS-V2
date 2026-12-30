@@ -520,9 +520,21 @@ l2	dec p3
 	ora p3+1
 	bne loop
 
+	lda p1
+	pha
+	lda p1+1
+	pha
+	lda p2		; free p2. This also needs it in p1, to merge it with
+	sta p1		; the block before
+	lda p2+1
+	sta p1+1
 	clc
-	jsr free	; p1 is preserved, p2 is freed
-	
+	jsr free
+	pla
+	sta p1+1
+	pla
+	sta p1
+
 	lda p1
 	clc
 	adc #LM_SLEN
