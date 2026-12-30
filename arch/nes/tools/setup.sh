@@ -65,6 +65,9 @@ if [ "$(cat "$TOOLS/mesen2-mcp/.release" 2>/dev/null || true)" != "$MCP_REPO $MC
 	echo "$MCP_SHA256  $TMP/$MCP_ASSET" | sha256sum -c --quiet - \
 		|| die "checksum mismatch for $MCP_ASSET"
 	python3 -m zipfile -e "$TMP/$MCP_ASSET" "$TMP/unpacked"
+	# A settings.json next to the program selects Mesen's portable mode, which
+	# keeps it out of the settings and saves of a regular Mesen installation.
+	echo '{}' > "$TMP/unpacked/mesen2-mcp/settings.json"
 	rm -rf "$TOOLS/mesen2-mcp" 2>/dev/null \
 		|| die "could not replace .tools/mesen2-mcp; stop the MCP server in Cursor and retry"
 	mv "$TMP/unpacked/mesen2-mcp" "$TOOLS/mesen2-mcp"
