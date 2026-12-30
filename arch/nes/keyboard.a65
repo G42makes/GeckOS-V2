@@ -3,6 +3,7 @@
  *
  * kbd_scan	reads the key matrix to kbd_rows
  * kbd_getkey	returns the next key that was pressed
+ * kbd_getrep	the same, and repeats a key that is held down
  *
  * The keyboard selects one of its rows with a counter that JOY1 writes reset
  * and advance. Each row is read in two halves ("columns") of four keys:
@@ -13,11 +14,15 @@
  *   JOY2 read    bits 1-4, 0 = pressed
  *
  * After row 8 there is an empty one, which is used to detect the keyboard.
+ *
+ * Include tcdefs.i65 before this file.
  */
 
-#include "tcdefs.i65"
-
 #define	KBD_ROWS	9
+
+/* key repeat, in calls of kbd_getrep */
+#define	KBD_DELAY	25
+#define	KBD_RATE	3
 
 #define	KBD_RESET	%00000101
 #define	KBD_COL0	%00000100
@@ -29,6 +34,9 @@
 kbd_rows	.dsb KBD_ROWS
 kbd_old		.dsb KBD_ROWS		/* keys that were already returned */
 kbd_tmp		.dsb 1
+kbd_repcode	.dsb 1			/* key to repeat, 0 = none */
+kbd_repkey	.dsb 1			/* its index in kbd_map */
+kbd_repcnt	.dsb 1
 
 	.text
 
@@ -86,7 +94,8 @@ wait	dey
 /*
  * Returns the code of a newly pressed key in AC with C=0, or C=1 if there is
  * none. Each press is returned once. Several keys pressed since the last call
- * are returned by separate calls. Changes X and Y.
+ * are returned by separate calls. YR is the index of the key in kbd_map.
+ * Changes X.
  */
 kbd_getkey	.(
 	jsr kbd_scan
@@ -107,7 +116,7 @@ bit7	iny
 	asl
 	bcc bit7
 	lda kbd_old,x
-	ora bits,y
+	ora kbd_bits,y
 	sta kbd_old,x
 	sty kbd_tmp
 	txa
@@ -139,8 +148,55 @@ ctrl	beq row			; no code, e.g. a modifier: look for more keys
 	and #$1f
 done	clc
 	rts
+	.)
 
-bits	.byt $80,$40,$20,$10,$08,$04,$02,$01
+kbd_bits .byt $80,$40,$20,$10,$08,$04,$02,$01
+
+/*
+ * Like kbd_getkey, but also returns the last key again while it is held down.
+ * Has to be called at regular intervals. The function keys and codes below
+ * backspace, such as STOP, are not repeated.
+ */
+kbd_getrep .(
+	jsr kbd_getkey
+	bcs held
+	sty kbd_repkey
+	ldx #KBD_DELAY
+	stx kbd_repcnt
+	ldx #0
+	cmp #TC_BS
+	bcc store
+	cmp #$f0
+	bcs store
+	tax
+store	stx kbd_repcode
+	clc
+	rts
+
+held	lda kbd_repcode
+	beq none
+	lda kbd_repkey
+	lsr
+	lsr
+	lsr
+	tax
+	lda kbd_repkey
+	and #7
+	tay
+	lda kbd_rows,x
+	and kbd_bits,y
+	beq released
+	dec kbd_repcnt
+	bne none
+	lda #KBD_RATE
+	sta kbd_repcnt
+	ldy kbd_repkey
+	lda kbd_repcode
+	clc
+	rts
+released sta kbd_repcode	; 0
+none	sec
+	rts
 	.)
 
 /*

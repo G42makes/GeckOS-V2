@@ -27,5 +27,6 @@ loop	jsr kbd_getkey
 missing	FAIL(1)
 	.)
 
+#include "tcdefs.i65"
 #include "keyboard.a65"
 #include "testend.i65"

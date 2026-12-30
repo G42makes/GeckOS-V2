@@ -15,12 +15,9 @@ TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 HWTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
 KTESTS = $(sort $(patsubst ktests/%.a65,%,$(wildcard ktests/*.a65)))
 ALLTESTS = $(HWTESTS) $(KTESTS)
-# Needs an emulator with the set_keyboard tool, which the release that setup.sh
-# installs does not have. Only run on request: make test TESTS=keyboard
-EXTRATESTS = keyboard
 # These need three tasks, but there are only two RAM banks for them
 ifeq ($(PRGRAM),16)
-EXTRATESTS += kfork kscroll
+EXTRATESTS = kfork kscroll
 endif
 
 MAPPERS = $(patsubst mapper/%.i65,%,$(wildcard mapper/*.i65))

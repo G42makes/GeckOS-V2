@@ -101,7 +101,8 @@ badres	FAIL(7)
 baddev	FAIL(8)
 
 	; this loop takes 852000 cycles, or 23.8 ticks of 20 ms, plus the time
-	; that the interrupts take
+	; that the interrupts take: about an eighth, mostly for the console and
+	; the keyboard
 timing	ldx #0
 	ldy #0
 	stx ticks
@@ -116,7 +117,7 @@ wait	nop
 	lda ticks
 	cmp #23
 	bcc slow
-	cmp #27
+	cmp #30
 	bcs fast
 	rts
 
