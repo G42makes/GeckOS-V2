@@ -1,0 +1,15 @@
+# The build runs under Linux/WSL, so text files need LF even in a Windows
+# checkout: CRLF breaks shell scripts and makefile recipes.
+* text=auto eol=lf
+
+*.d64 binary
+*.d80 binary
+*.gif binary
+*.png binary
+*.nes binary
+arch/c64/boot/term9600 binary
+
+# Committed upstream with CRLF or mixed line endings; leave them untouched.
+arch/gecko/devices/keydev.a65 -text
+doc/historic/LOG-1.3 -text
+sysapps/drvmon/drvmon.txt -text
