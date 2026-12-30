@@ -1,0 +1,22 @@
+/*
+ * PRG ROM banks 0-2 of the test ROMs. Bank 0 holds the shared texts, all of
+ * them have their bank number in the last byte (see tests/boot.a65).
+ */
+
+#include "config.i65"
+#include "banks.i65"
+
+	.text
+txt_title	.asc "GeckOS NES test",0
+	.dsb txt_title+(TXT_PASS-$8000)-*, 0
+txt_pass	.asc "PASS",0
+	.dsb txt_title+(TXT_FAIL-$8000)-*, 0
+txt_fail	.asc "FAIL code",0
+	.dsb txt_title+(BANKTAG-$8000)-*, $ff
+	.byt 0
+
+	.dsb $1fff, $ff
+	.byt 1
+
+	.dsb $1fff, $ff
+	.byt 2

@@ -1,0 +1,21 @@
+/*
+ * NES 2.0 file header, see https://www.nesdev.org/wiki/NES_2.0
+ */
+
+#include "config.i65"
+
+	*=0
+
+	.byt $4e,$45,$53,$1a		; "NES", EOF
+	.byt PRGROM/16
+	.byt CHRROM/8
+	.byt (MAPPER_NUMBER & $0f)<<4	; no battery, no trainer
+	.byt (MAPPER_NUMBER & $f0) | $08	; NES 2.0
+	.byt 0				; mapper bits 8-11, submapper
+	.byt 0				; ROM size, high bits
+	.byt PRGRAM_CODE		; volatile PRG RAM
+	.byt 0				; no CHR RAM
+	.byt 0				; NTSC
+	.byt 0
+	.byt 0
+	.byt $23			; Family BASIC keyboard

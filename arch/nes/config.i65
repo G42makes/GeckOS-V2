@@ -1,0 +1,57 @@
+/*
+ * NES configuration. The Makefile passes
+ *
+ *   MAPPER_FILE   mapper definitions to use, "mapper/<name>.i65"
+ *   PRGRAM        cartridge RAM in KB
+ */
+
+#ifndef	_NES_CONFIG_H
+#define	_NES_CONFIG_H
+
+#include MAPPER_FILE
+
+#define	PRGROM		32		/* PRG ROM in KB */
+#define	CHRROM		8		/* CHR ROM in KB */
+
+#define	RAMBANKS	(PRGRAM/8)	/* number of 8K banks at RAMWIN */
+#define	RAMWIN		$6000
+
+/* NES 2.0 RAM size code: size = 64 << code */
+#if PRGRAM == 8
+#define	PRGRAM_CODE	7
+#endif
+#if PRGRAM == 16
+#define	PRGRAM_CODE	8
+#endif
+#if PRGRAM == 32
+#define	PRGRAM_CODE	9
+#endif
+#if PRGRAM == 64
+#define	PRGRAM_CODE	10
+#endif
+#if PRGRAM == 128
+#define	PRGRAM_CODE	11
+#endif
+#if PRGRAM == 256
+#define	PRGRAM_CODE	12
+#endif
+#if PRGRAM == 512
+#define	PRGRAM_CODE	13
+#endif
+
+/* NTSC CPU clock is 1.789773 MHz; about 20 ms, as in the C64 port */
+#define	TICK_CYCLES	35795
+
+/* PPU, APU and input registers */
+#define	PPUCTRL		$2000
+#define	PPUMASK		$2001
+#define	PPUSTATUS	$2002
+#define	PPUSCROLL	$2005
+#define	PPUADDR		$2006
+#define	PPUDATA		$2007
+#define	DMCFREQ		$4010
+#define	SNDCHN		$4015
+#define	JOY1		$4016
+#define	JOY2		$4017		/* read: input, write: frame counter */
+
+#endif
