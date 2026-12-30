@@ -21,7 +21,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `12 of 12 tests ok`.
+The last line of the output has to be `13 of 13 tests ok`.
 
 == SETUP
 
@@ -54,7 +54,7 @@ Both are pinned to a version and a checksum at the top of _setup.sh_.
 |===
 | `make -C arch/nes` | build the test ROMs
 | `make -C arch/nes test` | build and run them
-| `make -C arch/nes test-all` | run them with 8, 32, 128 and 512 KB of RAM
+| `make -C arch/nes test-all` | run them with 8, 16, 32, 128 and 512 KB of RAM
 | `make -C arch/nes clean` | remove all build output
 |===
 
@@ -63,7 +63,8 @@ These options can be added to each of them:
 MAPPER=fme7::
   The cartridge mapper. Only `fme7` exists at this time.
 PRGRAM=512::
-  Cartridge RAM in KB: 8, 16, 32, 64, 128, 256 or 512.
+  Cartridge RAM in KB: 8, 16, 32, 64, 128, 256 or 512. See MEMORY MAP for what it
+  means for the tasks.
 TESTS="boot ram"::
   Only build and run these tests.
 
@@ -87,6 +88,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | kstream | a task sends 1000 bytes to another one through a stream
 | kmsg | SEND and RECEIVE between two tasks
 | kfork | FORK, FORKT, KILL and TERM, and everything is free again afterwards
+| kbank | the tasks fill all of their RAM with different values at the same addresses,
+  and the RAM is free again after they end
 | kcon | text, control codes and reverse text on the console. The screen has to look
   exactly as expected, and the RAM bank of the program must not change.
 | kscroll | three tasks print to the console at the same time, and it scrolls
@@ -204,9 +207,28 @@ internal RAM, so it can be used whatever RAM bank is selected:
 | $0780-$07ff | free, used by the kernel tests
 |===
 
-All programs share the first RAM bank, at $6000. The screens of the consoles are in
-the last 2K of the last bank. With 8 KB of RAM this is the same bank, so programs
-can only use $6000-$77ff then. The sizes of the kernel tables are in
+Each task has a RAM bank of its own at $6000, which its threads share. The kernel
+maps it when it switches to the task. FORK gives a new task the first bank that is
+free, or returns `E_NOENV`. The contents of the bank are not cleared.
+
+The screens of the consoles are in the last 2K of the last bank, so a task that gets
+this bank can only use $6000-$77ff. SBRK returns the end of the RAM of a task.
+
+[cols="1,1,3"]
+|===
+| Cartridge RAM | Tasks at once | RAM for each
+| 8 KB | 5 | all share one bank of 6 KB
+| 16 KB | 2 | 8 KB, the last one 6 KB
+| 32 KB | 4 | 8 KB, the last one 6 KB
+| 64 KB and more | 5 | 8 KB
+|===
+
+The internal RAM limits the number of tasks to 5, so most of the banks are not used
+yet with 128 KB and more. The zero page and PCBUF are shared by all tasks. Devices must
+not have code or data in the RAM bank of a task. The tests `kfork` and `kscroll` need
+three tasks and are left out with 16 KB.
+
+The sizes of the kernel tables are in
 _arch/nes/config.i65_. The build stops if they do not fit.
 
 === Mappers

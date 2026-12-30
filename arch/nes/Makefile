@@ -18,6 +18,10 @@ ALLTESTS = $(HWTESTS) $(KTESTS)
 # Needs an emulator with the set_keyboard tool, which the release that setup.sh
 # installs does not have. Only run on request: make test TESTS=keyboard
 EXTRATESTS = keyboard
+# These need three tasks, but there are only two RAM banks for them
+ifeq ($(PRGRAM),16)
+EXTRATESTS += kfork kscroll
+endif
 
 MAPPERS = $(patsubst mapper/%.i65,%,$(wildcard mapper/*.i65))
 
@@ -90,7 +94,7 @@ test: all
 	python3 tools/run_tests.py $(ROMS)
 
 test-all:
-	set -e; for r in 8 32 128 512; do $(MAKE) test PRGRAM=$$r; done
+	set -e; for r in 8 16 32 128 512; do $(MAKE) test PRGRAM=$$r; done
 
 clean:
 	rm -rf build

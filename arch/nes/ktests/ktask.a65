@@ -1,12 +1,13 @@
 /*
- * The timer switches between tasks that never call the kernel. All five tasks
- * that the kernel can hold run at the same time. Each one checks its registers
+ * The timer switches between tasks that never call the kernel. As many tasks as
+ * the kernel can hold run at the same time. Each one checks its registers
  * and its stack, and all have to get about the same share of time.
  */
 
 #include "ktestlib.i65"
 
 	PROGRAM(ktest_main,"ktask")
+	; one after the other, those without RAM are not started
 	PROGRAM(spin,"spin1")
 	PROGRAM(spin,"spin2")
 	PROGRAM(spin,"spin3")
@@ -15,14 +16,13 @@
 
 t_name	.asc "ktask",0
 
-#define	TASKSTEP	14	/* distance of the task IDs, TT_SLEN */
 #define	ROUNDS		$20	/* high byte of the number of loops, each has
 				   about 90 cycles: several time slices */
 
 	.data
-cntlo	.dsb MAXNTASKS*TASKSTEP
+cnthi	.dsb MAXNTASKS*TASKSTEP	; the first task reads it
 	.bss
-cnthi	.dsb MAXNTASKS*TASKSTEP
+cntlo	.dsb MAXNTASKS*TASKSTEP
 ref	.dsb MAXNTASKS*TASKSTEP
 	.text
 
@@ -69,7 +69,7 @@ test	.(
 	lda #0
 clear	sta cnthi,x
 	inx
-	cpx #MAXNTASKS*TASKSTEP
+	cpx #RUNTASKS*TASKSTEP
 	bne clear
 
 	; wait until the slowest task has done enough
@@ -100,7 +100,7 @@ nextid	pha
 	adc #TASKSTEP
 	tax
 	pla
-	cpx #MAXNTASKS*TASKSTEP
+	cpx #RUNTASKS*TASKSTEP
 	rts
 	.)
 

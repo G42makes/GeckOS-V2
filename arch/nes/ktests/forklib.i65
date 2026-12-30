@@ -1,0 +1,65 @@
+/*
+ * Starting and ending tasks, for the kernel tests. Include it after
+ * PROGRAMS_END, as the list of programs has to follow ktestlib.i65 directly.
+ */
+
+/* start a task; arguments and results as for FORK */
+#define	START(address)	\
+	lda #<(address):	\
+	ldy #>(address):	\
+	jsr start
+
+start	.(
+	pha
+	tya
+	pha
+	ldx #SEM_SENDBUF
+	sec
+	jsr PSEM2
+	bcs bad
+	pla
+	sta PCBUF+FORK_ADDR+1
+	pla
+	sta PCBUF+FORK_ADDR
+	lda #$80
+	sta PCBUF+FORK_SIZE
+	lda #0
+	sta PCBUF+FORK_SHARED
+	sta PCBUF+FORK_PRIORITY
+	sta PCBUF+FORK_NAME+1
+	lda #"c"
+	sta PCBUF+FORK_NAME
+	lda #STDNUL
+	sta PCBUF+FORK_STDIN
+	sta PCBUF+FORK_STDOUT
+	sta PCBUF+FORK_STDERR
+	lda #$77
+	sta PCBUF+FORK_PAR
+	jmp FORK
+
+bad	FAIL($e0)
+	.)
+
+/*
+ * A new task has to call this first. It gets FORK_PAR in AC, and it owns PCBUF
+ * until it releases it.
+ */
+begin	.(
+	cmp #$77
+	bne bad
+	ldx #SEM_SENDBUF
+	jsr VSEM
+	bcs bad
+	rts
+bad	FAIL($e1)
+	.)
+
+/* wait for a child to end, returns its code in AC and its ID in XR; keeps YR */
+reap	.(
+	sec
+	jsr CHECKCHLD2
+	bcc done
+	jsr YIELD
+	jmp reap
+done	rts
+	.)

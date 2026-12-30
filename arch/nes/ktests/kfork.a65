@@ -8,6 +8,8 @@
 	PROGRAM(ktest_main,"kfork")
 	PROGRAMS_END
 
+#include "forklib.i65"
+
 t_name	.asc "kfork",0
 
 #define	REPEAT	12		/* more than there are tasks and threads */
@@ -20,12 +22,6 @@ sem	.dsb 1
 child	.dsb 1
 orphan	.dsb 1
 	.text
-
-/* start a task; arguments and results as for FORK */
-#define	START(address)	\
-	lda #<(address):	\
-	ldy #>(address):	\
-	jsr start
 
 test	.(
 	; one task after the other, each returns a different code
@@ -54,7 +50,7 @@ tasks	START(quick)
 	; as many as possible at the same time, one more is an error
 	lda #0
 	sta gate
-	ldy #MAXNTASKS-1
+	ldy #RUNTASKS-1
 fill	tya
 	pha
 	START(waiter)
@@ -65,13 +61,17 @@ fill	tya
 	bne fill
 	START(waiter)
 	bcc badfull
+#ifdef ENVSHARED
 	cmp #E_NOTASK
+#else
+	cmp #E_NOENV
+#endif
 	bne badfull
 	ldx #SEM_SENDBUF	; still belongs to this task
 	jsr VSEM
 	bcs badfull
 	inc gate
-	ldy #MAXNTASKS-1
+	ldy #RUNTASKS-1
 drain	jsr reap
 	dey
 	bne drain
@@ -134,8 +134,11 @@ locked	ldx sem
 	cmp #ANZSEM
 	bne locked
 
+	jmp part4
+badorph	FAIL(7)
+
 	; threads
-	lda #0
+part4	lda #0
 	sta count
 threads	lda #0
 	sta flag
@@ -152,62 +155,37 @@ wthread	jsr YIELD
 	lda count
 	cmp #REPEAT
 	bne threads
-	rts
 
-badorph	FAIL(7)
-badthr	FAIL(8)
-	.)
-
-/* wait for a child to end, returns its code in AC and its ID in XR; keeps YR */
-reap	.(
-	sec
-	jsr CHECKCHLD2
-	bcc done
-	jsr YIELD
-	jmp reap
-done	rts
-	.)
-
-start	.(
-	pha
-	tya
-	pha
-	ldx #SEM_SENDBUF
-	sec
-	jsr PSEM2
-	bcs bad
-	pla
-	sta PCBUF+FORK_ADDR+1
-	pla
-	sta PCBUF+FORK_ADDR
-	lda #$80
-	sta PCBUF+FORK_SIZE
+	; A task ends whose first thread is behind one that has ended already. The
+	; kernel once kept the first one then.
 	lda #0
-	sta PCBUF+FORK_SHARED
-	sta PCBUF+FORK_PRIORITY
-	sta PCBUF+FORK_NAME+1
-	lda #"c"
-	sta PCBUF+FORK_NAME
-	lda #STDNUL
-	sta PCBUF+FORK_STDIN
-	sta PCBUF+FORK_STDOUT
-	sta PCBUF+FORK_STDERR
-	lda #$77
-	sta PCBUF+FORK_PAR
-	jmp FORK
-
-bad	FAIL(9)
-	.)
-
-/* A new task gets FORK_PAR in AC, and it owns PCBUF until it releases it. */
-begin	.(
-	cmp #$77
-	bne bad
-	ldx #SEM_SENDBUF
-	jsr VSEM
-	bcs bad
+	sta gate
+	sta flag
+	lda #<holder		; thread 1, until the child has thread 2
+	ldy #>holder
+	jsr FORKT
+	bcs badthr
+	START(late)
+	bcs badthr
+	inc gate
+	jsr reap
+	lda #0
+	sta gate
+	sta count
+all	lda #<holder		; now all other threads have to be free
+	ldy #>holder
+	jsr FORKT
+	bcs none
+	inc count
+	bne all			; always
+none	inc gate
+	lda count
+	cmp #MAXNTHREADS-1
+	bne badfree
 	rts
-bad	FAIL(10)
+
+badthr	FAIL(8)
+badfree	FAIL(9)
 	.)
 
 quick	.(
@@ -234,6 +212,30 @@ forever	.(
 loop	jmp loop
 	.)
 
+late	.(
+	jsr begin
+	lda #1			; wait until the holder has ended
+	jsr waitflag
+	lda #<thread		; gets thread 1
+	ldy #>thread
+	jsr FORKT
+	bcs bad
+	cpx #8			; TH_SLEN
+	bne bad
+	lda #2
+	jsr waitflag
+	lda #0
+	jmp TERM
+bad	FAIL(13)
+
+waitflag pha
+	jsr YIELD
+	pla
+	cmp flag
+	bne waitflag
+	jmp YIELD		; the thread ends right after it sets the flag
+	.)
+
 parent	.(
 	jsr begin
 	START(waiter)
@@ -244,6 +246,11 @@ parent	.(
 bad	FAIL(12)
 	.)
 
+holder	.(
+	jsr YIELD
+	lda gate
+	beq holder
+	.)
 thread	inc flag
 	lda #0
 	jmp TERM

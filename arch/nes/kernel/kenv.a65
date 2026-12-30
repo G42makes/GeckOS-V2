@@ -22,8 +22,9 @@
 ****************************************************************************/
 
 /*
- * Environments for the NES, made from the C64 version. All tasks share one
- * bank of cartridge RAM, and each thread has a fixed part of the stack page.
+ * Environments for the NES, made from the C64 version. Each task has
+ * a bank of cartridge RAM, which is mapped while the task is active. Each thread
+ * has a fixed part of the stack page. The zero page is shared by all tasks.
  */
 
 /* TODO: make stack addr computation a table lookup, which is faster */
@@ -59,6 +60,9 @@
 
 	.data
 &rambank .byt 0			; bank at RAMWIN; 0 after reset
+#ifndef ENVSHARED
+envTab	.dsb MAXENVS		; for each bank: 0 = free
+#endif
 	.text
 
 /* map the RAM bank in AC; changes AC and XR. With interrupts disabled only. */
@@ -75,6 +79,13 @@
 	stx ENVSAVE+1
 	inx		; 1
 	stx Syscnt
+#ifndef ENVSHARED
+	lda #0
+	ldx #MAXENVS-1
+free	sta envTab,x
+	dex
+	bpl free
+#endif
 	clc
 	rts
 	.)
@@ -121,6 +132,18 @@ load
 	sta TASKSAVE
 	lda taskTab + TT_LIBSAVE + 1,y
 	sta TASKSAVE + 1
+
+#ifndef ENVSHARED
+	lda taskTab + TT_ENV,y	; map the RAM bank of the task
+	cmp rambank
+	beq mapped
+	php			; the scheduler allows interrupts
+	sei
+	jsr setbank
+	plp
+	ldx actThread
+mapped
+#endif
 
 loadthread 
 	lda threadTab + TH_LIBSAVE,x
@@ -290,19 +313,49 @@ msys      pla
 	sec
 	lda #E_NOMEM
 	rts
-ok	lda #>RAMEND		; return available memory
+ok	lda rambank		; return available memory; the bank of the
+	jsr envend		; active task is mapped
 	clc
 	rts
 	.)
 
+/*
+ * Get an environment for a new task in XR, C=1 if there is none. The sizes in AC
+ * and YR are ignored, a task always gets a complete bank. The first free one is
+ * used, so that of the consoles is the last choice.
+ */
 kgetenv	.(
 	ldx #0
+#ifndef ENVSHARED
+loop	lda envTab,x
+	beq found
+	inx
+	cpx #MAXENVS
+	bcc loop
+	rts
+found	inc envTab,x
+#endif
 	clc
 	rts
 	.)
 
+/* free the environment in XR */
 freenv	.(
+#ifndef ENVSHARED
+	lda #0
+	sta envTab,x
+#endif
 	clc
+	rts
+	.)
+
+/* AC = first page behind the RAM of environment AC; keeps XR and YR */
+envend	.(
+	cmp #CONBANK
+	beq con
+	lda #>RAMEND
+	rts
+con	lda #VIDPAGE
 	rts
 	.)
 
@@ -324,9 +377,9 @@ freenv	.(
 
 
 /*
- * needed for GETINFO, gives RAM available for task
+ * needed for GETINFO, gives RAM available for task XR
  */
-#define	GETTASKMEM	lda #>RAMEND
+#define	GETTASKMEM	lda taskTab + TT_ENV,x: jsr envend
 
 /*
  * copy routines for SEND/RECEIVE and FORK
