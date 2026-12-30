@@ -1,0 +1,6 @@
+/* Fills the banks. Include it last. */
+
+	.data
+	.assert *-t_magic <= $80, "too much internal RAM used"
+	.text
+	.dsb romstart+$6000-*, $ff

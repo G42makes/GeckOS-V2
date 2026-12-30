@@ -1,0 +1,61 @@
+/*
+ * For tests that run as a program under the kernel. A test looks like this:
+ *
+ *	#include "ktestlib.i65"
+ *	t_name	.asc "name",0
+ *		PROGRAM(run_test,"name")	; starts test as a task
+ *		...				; more PROGRAM()s or DEVICE()s
+ *		PROGRAMS_END
+ *	test	...				; FAIL(code) on errors
+ *		rts				; passed
+ *	#include "ktestend.i65"
+ *
+ * It fills the three ROM banks from $8000 to $dfff.
+ *
+ *	.zero	from $0040
+ *	.data	from $0780, the status block and what else has to be in internal
+ *		RAM. Cleared at reset, but not initialized.
+ *	.bss	from $6000, not cleared
+ */
+
+#include "config.i65"
+#include "kdefs.i65"
+
+#define	OSA2KERNEL	$e000
+#include "kernel.i65"
+
+/* list entries for ROMSTART, see P_KIND etc. in kdefs.i65 */
+#define	PROGRAM(start,name)		\
+	.(:				\
+	.word next:			\
+	.byt PK_INIT+PK_AUTOEXEC:	\
+	.word start:			\
+	.byt $80,0,0,0,0:		\
+	.asc name,0,0:			\
+next	.)
+
+#define	DEVICE(block,name)		\
+	.(:				\
+	.word next:			\
+	.byt PK_DEV+PK_AUTOEXEC:	\
+	.word block:			\
+	.byt 0,0,0,0,0:			\
+	.asc name,0:			\
+next	.)
+
+#define	PROGRAMS_END	.word $ffff
+
+	.text
+romstart
+	.word first		; an empty entry, so that the list starts here
+	.byt 0
+
+TXT_TITLE	.asc "GeckOS NES kernel test",0
+TXT_PASS	.asc "PASS",0
+TXT_FAIL	.asc "FAIL code",0
+
+	.data
+#include "../tests/report.i65"
+
+	.text
+first

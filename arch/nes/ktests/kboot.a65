@@ -1,0 +1,129 @@
+/*
+ * The kernel starts: it registers a device and starts a program as task 0. The
+ * timer interrupts the task and calls the device at the right rate.
+ */
+
+#include "ktestlib.i65"
+
+	DEVICE(devices,"devices")
+	PROGRAM(run_test,"kboot")
+	PROGRAMS_END
+
+t_name	.asc "kboot",0
+
+	.data
+resets	.dsb 1			; calls of the device
+ticks	.dsb 1
+
+	.text
+
+/* counts how often the kernel calls it */
+devices	.(
+	.word enddev
+	jmp dev
+devname	.asc "count",0
+
+dev	cmp #DC_TIMER
+	beq timer
+	cmp #DC_RES
+	bne other
+	inc resets
+	bne ok			; always
+timer	inc ticks
+ok	lda #E_OK
+	clc
+	rts
+other	lda #E_NOTIMP
+	sec
+	rts
+enddev	.word $ffff
+	.)
+
+test	.(
+	php			; interrupts are on
+	pla
+	and #$04
+	bne irqoff
+
+	jsr GETPID
+	cpx #0
+	bne badpid
+
+	sec			; what the kernel knows about this task
+	jsr GETINFO2
+	bcs badinfo
+	lda PCBUF+TN_STATUS
+	cmp #TTS_RUN
+	bne badinfo
+	lda PCBUF+TN_EXECADDR
+	cmp #<run_test
+	bne badaddr
+	lda PCBUF+TN_EXECADDR+1
+	cmp #>run_test
+	bne badaddr
+	ldy #0
+name	lda PCBUF+TN_NAME,y
+	cmp t_name,y
+	bne badname
+	iny
+	cmp #0
+	bne name
+
+	clc
+	jsr SBRK
+	cmp #>RAMEND
+	bne badmem
+
+	lda resets		; the device was initialized once
+	cmp #1
+	bne badres
+
+	ldy #0			; and is found by its name
+dname	lda dtext,y
+	sta PCBUF,y
+	iny
+	cmp #0
+	bne dname
+	lda #DC_GNUM
+	jsr DEVCMD
+	bcs baddev
+	cpx #0
+	bne baddev
+	jmp timing
+
+irqoff	FAIL(1)
+badpid	FAIL(2)
+badinfo	FAIL(3)
+badaddr	FAIL(4)
+badname	FAIL(5)
+badmem	FAIL(6)
+badres	FAIL(7)
+baddev	FAIL(8)
+
+	; this loop takes 852000 cycles, or 23.8 ticks of 20 ms, plus the time
+	; that the interrupts take
+timing	ldx #0
+	ldy #0
+	stx ticks
+wait	nop
+	nop
+	nop
+	nop
+	inx
+	bne wait
+	iny
+	bne wait
+	lda ticks
+	cmp #23
+	bcc slow
+	cmp #27
+	bcs fast
+	rts
+
+slow	FAIL(9)
+fast	FAIL(10)
+
+dtext	.asc "count",0
+	.)
+
+#include "ktestend.i65"

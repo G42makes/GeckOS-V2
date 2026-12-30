@@ -4,7 +4,8 @@
 usage: lab2mlb.py -o OUT.mlb BANK:FILE.lab [BANK:FILE.lab ...]
 
 xa does not know about banks, so BANK gives the 8K PRG ROM bank that the file
-was assembled for. Labels in the RAM window at $6000 are placed in RAM bank 0.
+was assembled for. 0-2 means the three banks from $8000 to $dfff. Labels in the
+RAM window at $6000 are placed in RAM bank 0.
 """
 
 import argparse
@@ -21,7 +22,9 @@ def convert(addr, bank):
     if 0x6000 <= addr < 0x8000:
         return "NesWorkRam", addr - 0x6000
     if addr >= 0x8000:
-        return "NesPrgRom", bank * 0x2000 + (addr & 0x1FFF)
+        if bank == "0-2":
+            return "NesPrgRom", addr - 0x8000
+        return "NesPrgRom", int(bank) * 0x2000 + (addr & 0x1FFF)
     return None
 
 
@@ -44,7 +47,7 @@ def main():
                 addr, block, segment = int(match[2], 16), match[3], int(match[4], 16) & 0x0F
                 if segment == SEG_ABS:
                     continue
-                target = convert(addr, int(bank))
+                target = convert(addr, bank)
                 if target and (name, block, target) not in entries:
                     entries.append((name, block, target))
                     labels.setdefault(name, set()).add(target)

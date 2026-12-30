@@ -1,0 +1,25 @@
+/*
+ * NES part of the kernel start-up, included in preset (kernel/init.a65) after
+ * "sei:cld".
+ */
+
+#include "start.i65"
+
+	MAPPER_TIMER_START(TICK_CYCLES)
+
+/* the CPU runs at 1.79 MHz, so 2 MHz is the better match */
+#define	GETFREQ()	lda #128
+
+/* error number in XR; stops, because there is nothing that a reset would fix */
+#define	H_ERROR		jmp nes_halt
+
+/*
+ * The timer has to be restarted for each tick, which also acknowledges the
+ * interrupt. Nothing else interrupts: the APU interrupts are off, and the
+ * FME-7 has no other source. So this is always the timer (C=1).
+ */
+#define	CHECKTIMER()	MAPPER_TIMER_START(TICK_CYCLES):sec
+
+#undef	SAVEMEM
+#undef	RESTOREMEM
+#define	STARTMEM()

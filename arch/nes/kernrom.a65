@@ -1,0 +1,78 @@
+/*
+ * The fixed ROM bank at $e000: kernel, NES specific code and CPU vectors.
+ *
+ * Internal RAM:
+ *
+ *	$0000-$003f	zero page of the kernel (from $08)
+ *	$0040-$00ff	zero page of the programs
+ *	$0100-$01ff	stacks of the threads, then the system stack
+ *	$0200-$02ff	PCBUF
+ *	$0300-$047f	kernel .data
+ *	$0480-$077f	kernel .bss
+ *	$0780-$07ff	free, the kernel tests use it
+ *
+ * .data is not initialized, as everywhere in a ROM kernel.
+ */
+
+#define	ROM
+#define	NOMMU
+#undef	CMOSCPU
+#undef	STACKCOPY
+#undef	NMIDEV
+#undef	NMIRESET
+
+#define	NEED_CHECKCHLD
+#define	NEED_GETINFO
+#define	NEED_SETINFO
+#define	NEED_RENICE
+
+#define	EOK_SEPARATE
+#define	EOK_NOFILL
+
+#include "config.i65"
+#include "kdefs.i65"
+#include "kernel.i65"
+
+	.zero
+kzero
+	.data
+kdata
+	.bss
+kbss
+	.text
+kstart
+
+.(
+#include "kernel/kernel.a65"
+
+/* hardware error, or no task left to run: show a red screen and keep XR */
+nes_halt
+	sei
+	MAPPER_TIMER_STOP()
+	lda #0
+	sta PPUCTRL
+	sta PPUMASK
+	bit PPUSTATUS
+	ldy #2			; second time to show the color at $3f00
+halt1	lda #$3f
+	sta PPUADDR
+	lda #0
+	sta PPUADDR
+	dey
+	beq halted
+	lda #$16
+	sta PPUDATA
+	bne halt1
+halted	jmp halted
+
+	.zero
+	.assert *-kzero <= $38, "kernel zero page too large"
+	.data
+	.assert *-kdata <= $180, "kernel .data too large"
+	.bss
+	.assert *-kbss <= $300, "kernel .bss too large"
+	.text
+
+	.dsb kstart+$1ff4-*, $ff
+#include "kernel/end.a65"
+.)

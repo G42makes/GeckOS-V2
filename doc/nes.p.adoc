@@ -5,9 +5,10 @@
 nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
-This port is work in progress. So far there is a build environment, support code
-for the cartridge mapper and the keyboard, and test ROMs that run automatically
-in an emulator. The kernel does not run yet.
+This port is work in progress. The kernel starts and runs a program, but there
+are no console and keyboard devices, no lib6502 and no shell yet. There is
+support code for the cartridge mapper and the keyboard, and there are test ROMs
+that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -20,7 +21,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `4 of 4 tests ok`.
+The last line of the output has to be `5 of 5 tests ok`.
 
 == SETUP
 
@@ -79,6 +80,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | irq | the mapper timer interrupts every 20 ms, compared to the video frames
 | keyboard | all 72 keys and combinations with shift and control. Not run by
   default, see below.
+| kboot | the kernel registers a device, starts a program as a task, and calls
+  the device from the timer interrupt at the right rate
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -91,7 +94,9 @@ FAIL  build/fme7-512/ram.nes: code $01, A=$3F X=$00 Y=$60, screen: build/fme7-51
 
 The code is the parameter of the FAIL macro in the source of the test. If a test
 does not finish within 30 seconds of NES time, the program counter is shown with
-the nearest label instead.
+the nearest label instead. `halted` means that the kernel stopped with a hardware
+error, for example because no task is left. The screen is red then, and X is the
+error number, see `HE_*` in _include/kdefs.i65_.
 
 === The keyboard test
 This test needs an emulator that can press keys of the Family BASIC keyboard.
@@ -110,9 +115,10 @@ To use it:
   from `EXTRATESTS` in _arch/nes/Makefile_, so that it always runs.
 
 === Adding a test
-Add _arch/nes/tests/<name>.a65_. The Makefile finds it by itself.
-_tests/testlib.i65_ describes what it has to contain, _tests/fail.a65_ is the
-shortest example. A test that needs input also gets a function in `DRIVERS` in
+Tests of the hardware are in _arch/nes/tests_, tests that run as a program under
+the kernel are in _arch/nes/ktests_. The Makefile finds new files by itself, their
+names have to be unique. _tests/testlib.i65_ and _ktests/ktestlib.i65_ describe
+what a test has to contain, _tests/fail.a65_ is the shortest example. A test that needs input also gets a function in `DRIVERS` in
 _tools/run_tests.py_.
 
 == DEBUGGING IN CURSOR
@@ -163,6 +169,24 @@ With the FME-7 mapper:
 
 Only 8K of the cartridge RAM are visible at a time, however much there is.
 
+=== Kernel
+The kernel is in the fixed ROM bank at $e000, with its jump table at the start.
+It looks for programs and devices to start at $8000. All of its data is in the
+internal RAM, so it can be used whatever RAM bank is selected:
+
+[cols="1,3"]
+|===
+| $0000-$003f | zero page of the kernel
+| $0040-$00ff | zero page of the programs
+| $0100-$01ff | 40 bytes of stack for each of the 5 threads, then the system stack
+| $0200-$02ff | PCBUF
+| $0300-$077f | kernel data
+| $0780-$07ff | free, used by the kernel tests
+|===
+
+All programs share the RAM bank at $6000. The sizes of the kernel tables are in
+_arch/nes/config.i65_. The build stops if they do not fit.
+
 === Mappers
 
 FME-7 (iNES mapper 69)::
@@ -190,7 +214,8 @@ The ROM header asks for this keyboard, so emulators connect it by themselves.
   The first one means that xa is older than 2.4.1. The second one comes from a
   Windows checkout: _include/kernel.i65_ and other files are symbolic links, which
   git for Windows replaces by text files. Build the other ports in a clone
-  inside of the WSL file system. The NES tests do not use these files.
+  inside of the WSL file system. The NES port has its own _kernel.i65_ in
+  _arch/nes/include_, so it is not affected.
 
 `$'\r': command not found`::
   The files have Windows line endings, from a checkout made before

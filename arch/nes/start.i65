@@ -1,0 +1,38 @@
+/*
+ * Hardware start-up after reset, for the kernel and the test ROMs. Expects
+ * "sei:cld". Sets the stack pointer, clears the internal RAM, waits until the
+ * PPU can be used and leaves NMI, rendering and the mapper timer off.
+ */
+
+	.(
+	ldx #$40
+	stx JOY2		; no APU frame interrupt
+	ldx #$ff
+	txs
+	inx
+	stx PPUCTRL		; no NMI
+	stx PPUMASK		; rendering off
+	stx DMCFREQ
+	stx SNDCHN
+
+	txa
+clear	sta $00,x
+	sta $0100,x
+	sta $0200,x
+	sta $0300,x
+	sta $0400,x
+	sta $0500,x
+	sta $0600,x
+	sta $0700,x
+	inx
+	bne clear
+
+	; the PPU ignores writes for about 30000 cycles after power-on
+	bit PPUSTATUS
+warm1	bit PPUSTATUS
+	bpl warm1
+warm2	bit PPUSTATUS
+	bpl warm2
+
+	MAPPER_INIT()
+	.)

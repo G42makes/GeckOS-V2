@@ -6,196 +6,26 @@
  *	test	...			; FAIL(code) on errors
  *		rts			; passed
  *	#include "testend.i65"
- *
- * The result is left in the status block, where tools/run_tests.py reads it
- * by label. It is in internal RAM, so it is visible whatever bank is mapped.
  */
 
 #include "config.i65"
 #include "banks.i65"
 
-#define	T_RUNNING	$01
-#define	T_PASS		$80
-#define	T_FAIL		$81
-
 	.zero
-ptr	.dsb 2
-tmp	.dsb 1
 irqvec	.dsb 2
 frames	.dsb 1			; counts NMIs while they are enabled
 
 	.bss
-t_magic	.dsb 2			; "GT" when the block is valid
-t_state	.dsb 1			; T_*, written last
-t_code	.dsb 1			; which check failed
-t_a	.dsb 1			; registers at the failure
-t_x	.dsb 1
-t_y	.dsb 1
-
-/* give up, reporting a code and the registers */
-#define	FAIL(code)		\
-	sta t_a:		\
-	stx t_x:		\
-	sty t_y:		\
-	lda #code:		\
-	jmp test_fail
-
-/* print a zero terminated string, only while rendering is off */
-#define	PRINT(row,text)			\
-	lda #>($2000+(row)*32+2):	\
-	sta PPUADDR:			\
-	lda #<($2000+(row)*32+2):	\
-	sta PPUADDR:			\
-	lda #<(text):			\
-	ldy #>(text):			\
-	jsr puts
-
-	.text
+#include "report.i65"
 
 reset	sei
 	cld
-	ldx #$40
-	stx JOY2		; no APU frame interrupt
-	ldx #$ff
-	txs
-	inx
-	stx PPUCTRL		; no NMI
-	stx PPUMASK		; rendering off
-	stx DMCFREQ
-	stx SNDCHN
-
-	txa
-clear	sta $00,x
-	sta $0100,x
-	sta $0200,x
-	sta $0300,x
-	sta $0400,x
-	sta $0500,x
-	sta $0600,x
-	sta $0700,x
-	inx
-	bne clear
-
-	; the PPU ignores writes for about 30000 cycles after power-on
-	bit PPUSTATUS
-warm1	bit PPUSTATUS
-	bpl warm1
-warm2	bit PPUSTATUS
-	bpl warm2
-
-	MAPPER_INIT()
-
+#include "start.i65"
 	lda #<irq_unexpected
 	sta irqvec
 	lda #>irq_unexpected
 	sta irqvec+1
-
-	lda #"G"
-	sta t_magic
-	lda #"T"
-	sta t_magic+1
-	lda #T_RUNNING
-	sta t_state
-
-	; palette: white on black
-	lda #$3f
-	sta PPUADDR
-	ldx #0
-	stx PPUADDR
-pal	lda #$0f
-	sta PPUDATA
-	lda #$30
-	sta PPUDATA
-	sta PPUDATA
-	sta PPUDATA
-	inx
-	cpx #8
-	bne pal
-
-	; blank nametable
-	lda #$20
-	sta PPUADDR
-	lda #0
-	sta PPUADDR
-	tax
-	ldy #4
-blank	sta PPUDATA
-	inx
-	bne blank
-	dey
-	bne blank
-
-	PRINT(2,TXT_TITLE)
-	PRINT(4,t_name)
-
-	jsr test
-
-	lda #T_PASS
-	pha
-	jsr quiet
-	PRINT(6,TXT_PASS)
-	jmp finish
-
-test_fail
-	sta t_code
-	lda #T_FAIL
-	pha
-	jsr quiet
-	PRINT(6,TXT_FAIL)
-	lda #$20
-	sta PPUDATA
-	lda t_code
-	jsr puthex
-
-finish	bit PPUSTATUS
-vbl	bit PPUSTATUS
-	bpl vbl
-	lda #0
-	sta PPUSCROLL
-	sta PPUSCROLL
-	lda #%00001010		; show the background
-	sta PPUMASK
-	pla
-	sta t_state
-halt	jmp halt
-
-/* interrupts off, texts mapped */
-quiet	sei
-	lda #0
-	sta PPUCTRL
-	MAPPER_TIMER_STOP()
-	lda #0
-	MAPPER_ROMBANK8()
-	rts
-
-puts	.(
-	sta ptr
-	sty ptr+1
-	ldy #0
-loop	lda (ptr),y
-	beq done
-	sta PPUDATA
-	iny
-	bne loop
-done	rts
-	.)
-
-puthex	.(
-	pha
-	lsr
-	lsr
-	lsr
-	lsr
-	jsr digit
-	pla
-	and #$0f
-digit	cmp #10
-	bcc below10
-	adc #6
-below10	adc #"0"
-	sta PPUDATA
-	rts
-	.)
+	jmp run_test
 
 nmi	inc frames
 	rti

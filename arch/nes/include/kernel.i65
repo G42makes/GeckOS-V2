@@ -1,0 +1,5 @@
+/*
+ * Replaces ../../include/kernel.i65. That is a symbolic link, which git for
+ * Windows checks out as a text file.
+ */
+#include "kernel/jmptbl.a65"
