@@ -15,11 +15,11 @@
  *	.zero	from $0040
  *	.data	from $0780, the status block and what else has to be in internal
  *		RAM. Cleared at reset, but not initialized.
- *	.bss	from $6000, not cleared. Each task has its own, see ENVSHARED in
+ *	.bss	from RAMSTART, not cleared. Each task has its own, see ENVSHARED in
  *		config.i65.
  *
- * ktest_main also fills the unused parts of all stacks, so that run_tests.py
- * can tell how much of them was needed.
+ * ktest_main also fills the unused part of the stack page, so that run_tests.py
+ * can tell how much of it was needed.
  */
 
 #include "config.i65"
@@ -65,26 +65,16 @@ TXT_FAIL	.asc "FAIL code",0
 
 	.text
 #define	STACKFILL	$a7
-stackinfo .byt STACKFILL, MAXNTHREADS, STACKSIZE
+stackinfo .byt STACKFILL, STACKSIZE
 
 ktest_main .(
 	sei
 	lda #STACKFILL
-	tsx			; its own stack, this is thread 0
+	tsx			; the stack that all threads share
 own	sta $0100,x
 	dex
 	bpl own
-	ldx #STACKSIZE		; the other threads did not run yet, but their
-thread	ldy #STACKSIZE-3	; start address is at the end already
-fill	sta $0100,x
-	inx
-	dey
-	bne fill
-	inx
-	inx
-	inx
-	cpx #MAXNTHREADS*STACKSIZE
-	bne thread
+	ldx #STACKSIZE
 system	sta $0100,x		; not in use while a task runs
 	inx
 	bne system

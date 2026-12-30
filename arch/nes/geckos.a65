@@ -5,7 +5,7 @@
  * needs its own part of it. It fills the three ROM banks from $8000 to $dfff.
  *
  *	.zero	from $0040
- *	.data	from $6000, in the RAM bank of the task
+ *	.data	from RAMSTART, in the RAM bank of the task
  */
 
 #include "config.i65"
@@ -89,6 +89,6 @@ disconnect .(
 	.zero
 	.assert *-gzero <= $c0, "too much zero page used"
 	.data
-	.assert *-gdata <= $1800, "too much RAM used"
+	.assert *-gdata <= $7800-RAMSTART, "too much RAM used"
 	.text
 	.dsb gtext+$6000-*, $ff

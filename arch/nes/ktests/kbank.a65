@@ -197,9 +197,9 @@ loop	jsr value
 bad	FAIL(8)
 badsave	FAIL(9)
 
-rewind	lda #<RAMWIN
+rewind	lda #<RAMSTART
 	sta ptrs,x
-	lda #>RAMWIN
+	lda #>RAMSTART
 	sta ptrs+1,x
 	rts
 

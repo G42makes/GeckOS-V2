@@ -23,8 +23,9 @@
 
 /*
  * Environments for the NES, made from the C64 version. Each task has
- * a bank of cartridge RAM, which is mapped while the task is active. Each thread
- * has a fixed part of the stack page. The zero page is shared by all tasks.
+ * a bank of cartridge RAM, which is mapped while the task is active. The stacks of
+ * its threads are saved there while they do not run. The zero page is shared by
+ * all tasks.
  */
 
 /* TODO: make stack addr computation a table lookup, which is faster */
@@ -58,6 +59,11 @@
 &&enmem  = notimp	; to enable memory blocks to the kernel
 &&setblk = notimp	; to set memory blocks in MMU mapping
 
+	.assert STACKSIZE == 16 * TH_SLEN, "algo computing stack offset from thread ID"
+	.assert RAMSTART == STACKSAVE + MAXNTHREADS * STACKSIZE, "wrong start of the RAM for programs"
+
+	.zero
+zp	.word 0
 	.data
 &rambank .byt 0			; bank at RAMWIN; 0 after reset
 #ifndef ENVSHARED
@@ -110,6 +116,16 @@ doit
 	lda THREADSAVE+1
 	sta threadTab + TH_LIBSAVE+1,x
 
+	jsr stackptr		; save the stack, the bank of the task is
+	ldy threadTab + TH_SP,x	; still mapped
+	iny
+save	cpy #STACKSIZE
+	bcs savetask
+	lda $0100,y
+	sta (zp),y
+	iny
+	bne save		; always
+
 savetask
 	ldy threadTab + TH_TASK,x
 	lda TASKSAVE
@@ -151,30 +167,39 @@ loadthread
 	lda threadTab + TH_LIBSAVE+1,x
 	sta THREADSAVE+1
 
-noload
-endset	rts
-	.)
+	jsr stackptr
+	ldy threadTab + TH_SP,x
+	iny
+restore	cpy #STACKSIZE
+	bcs noload
+	lda (zp),y
+	sta $0100,y
+	iny
+	bne restore		; always
+noload	rts
 
-initsp	.(
-	.assert STACKSIZE == 5 * TH_SLEN, "algo computing stack pointer from thread ID"
-
-	.data
-divsp	.byt 0
-	.text
-
-	;ldx actThread
+/* zp = where the stack of thread XR is saved, STACKSAVE + 16*XR */
+stackptr
 	txa
+	lsr
+	lsr
+	lsr
+	lsr
 	clc
-	adc #TH_SLEN
-	sta divsp
+	adc #>STACKSAVE
+	sta zp+1
+	txa
 	asl
-	asl				; split stack
-	clc
-	adc divsp
-	sta threadTab + TH_SP,x
-	dec threadTab + TH_SP,x
+	asl
+	asl
+	asl
+	sta zp
 	rts
 	.)
+
+initsp	lda #STACKSIZE-1
+	sta threadTab + TH_SP,x
+	rts
 
 pull	.(
 	ldx actThread
