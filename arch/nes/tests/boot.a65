@@ -1,0 +1,37 @@
+/* The ROM starts, shows text and can switch its PRG ROM banks. */
+
+#include "testlib.i65"
+
+t_name	.asc "boot",0
+
+test	.(
+	ldy #2
+loop	tya
+	MAPPER_ROMBANK8()
+	tya
+	eor #1
+	MAPPER_ROMBANKA()
+	tya
+	MAPPER_ROMBANKC()
+
+	cpy BANKTAG
+	bne bad8
+	cpy BANKTAG+$4000
+	bne badc
+	tya
+	eor #1
+	cmp BANKTAG+$2000
+	bne bada
+	dey
+	bpl loop
+	rts
+
+bad8	lda BANKTAG
+	FAIL(1)
+bada	lda BANKTAG+$2000
+	FAIL(2)
+badc	lda BANKTAG+$4000
+	FAIL(3)
+	.)
+
+#include "testend.i65"

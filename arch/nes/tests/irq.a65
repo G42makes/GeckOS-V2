@@ -1,0 +1,88 @@
+/*
+ * The mapper timer interrupts every 20 ms, as the kernel needs it for task
+ * switching. The video frame rate (16.6 ms, counted by NMI) is the reference.
+ */
+
+#include "testlib.i65"
+
+#define	TICKS	50		/* 1 second, about 60 frames */
+
+t_name	.asc "irq",0
+
+	.zero
+ticks	.dsb 1
+
+	.text
+
+test	.(
+	lda #<tick
+	sta irqvec
+	lda #>tick
+	sta irqvec+1
+
+	; no interrupt may arrive while the timer is stopped
+	MAPPER_TIMER_STOP()
+	lda #%10000000
+	sta PPUCTRL		; NMI on
+	cli
+	lda #4
+	jsr wait
+	lda ticks
+	bne early
+
+	sei
+	lda #0
+	sta frames
+	MAPPER_TIMER_START(TICK_CYCLES)
+	cli
+loop	lda frames
+	cmp #90
+	bcs slow
+	lda ticks
+	cmp #TICKS
+	bcc loop
+	sei
+
+	; 50 * 20 ms = 60.1 frames, plus the time to restart the timer
+	lda frames
+	cmp #59
+	bcc fast
+	cmp #63
+	bcs slow
+
+	; stopped again: no more ticks
+	MAPPER_TIMER_STOP()
+	lda #0
+	sta ticks
+	cli
+	lda #4
+	jsr wait
+	sei
+	lda ticks
+	bne late
+	rts
+
+early	FAIL(1)
+slow	ldx ticks
+	FAIL(2)
+fast	ldx ticks
+	FAIL(3)
+late	FAIL(4)
+	.)
+
+/* wait for AC video frames */
+wait	.(
+	clc
+	adc frames
+loop	cmp frames
+	bne loop
+	rts
+	.)
+
+tick	pha
+	MAPPER_TIMER_START(TICK_CYCLES)
+	inc ticks
+	pla
+	rti
+
+#include "testend.i65"

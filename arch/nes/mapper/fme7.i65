@@ -1,0 +1,114 @@
+/*
+ * Sunsoft FME-7 (iNES mapper 69)
+ *
+ *   $6000-$7fff  8K PRG RAM (or ROM) bank
+ *   $8000-$9fff  8K PRG ROM bank
+ *   $a000-$bfff  8K PRG ROM bank
+ *   $c000-$dfff  8K PRG ROM bank
+ *   $e000-$ffff  last 8K of PRG ROM, fixed
+ *
+ * A register is written by first storing its number at FME_CMD, then the
+ * value at FME_PARAM. An interrupt between the two stores that also uses the
+ * mapper changes the selected register, so code sharing the mapper with an
+ * interrupt handler has to disable interrupts around these macros.
+ *
+ * Every mapper file defines the MAPPER_* macros below.
+ */
+
+#define	MAPPER_NUMBER	69
+
+#define	FME_CMD		$8000
+#define	FME_PARAM	$a000
+
+#define	FME_CHR0	$00	/* 1K CHR banks, $00-$07 */
+#define	FME_PRG6	$08	/* bank at $6000 */
+#define	FME_PRG8	$09	/* bank at $8000 */
+#define	FME_PRGA	$0a	/* bank at $a000 */
+#define	FME_PRGC	$0b	/* bank at $c000 */
+#define	FME_MIRROR	$0c
+#define	FME_IRQCTL	$0d	/* any write also acknowledges the IRQ */
+#define	FME_IRQLO	$0e
+#define	FME_IRQHI	$0f
+
+#define	FME_RAM		%11000000	/* FME_PRG6: select and enable RAM */
+#define	FME_IRQON	%10000001	/* FME_IRQCTL: count and interrupt */
+
+/* map the PRG RAM bank in AC to $6000; changes AC and X */
+#define	MAPPER_RAMBANK()	\
+	ldx #FME_PRG6:		\
+	stx FME_CMD:		\
+	ora #FME_RAM:		\
+	sta FME_PARAM
+
+/* map the PRG ROM bank in AC to $8000; changes X */
+#define	MAPPER_ROMBANK8()	\
+	ldx #FME_PRG8:		\
+	stx FME_CMD:		\
+	sta FME_PARAM
+
+/* same for $a000 */
+#define	MAPPER_ROMBANKA()	\
+	ldx #FME_PRGA:		\
+	stx FME_CMD:		\
+	sta FME_PARAM
+
+/* same for $c000 */
+#define	MAPPER_ROMBANKC()	\
+	ldx #FME_PRGC:		\
+	stx FME_CMD:		\
+	sta FME_PARAM
+
+/* stop the timer and acknowledge its interrupt; changes AC */
+#define	MAPPER_TIMER_STOP()	\
+	lda #FME_IRQCTL:	\
+	sta FME_CMD:		\
+	lda #0:			\
+	sta FME_PARAM
+
+/*
+ * Interrupt after the given number of CPU cycles; changes AC.
+ *
+ * The counter does not reload itself: it interrupts when it passes zero and
+ * keeps running from $ffff. An interrupt handler acknowledges and restarts it
+ * by using this macro again. The cycles spent until then add to the period.
+ */
+#define	MAPPER_TIMER_START(cycles)	\
+	MAPPER_TIMER_STOP():		\
+	lda #FME_IRQLO:			\
+	sta FME_CMD:			\
+	lda #<((cycles)-1):		\
+	sta FME_PARAM:			\
+	lda #FME_IRQHI:			\
+	sta FME_CMD:			\
+	lda #>((cycles)-1):		\
+	sta FME_PARAM:			\
+	lda #FME_IRQCTL:		\
+	sta FME_CMD:			\
+	lda #FME_IRQON:			\
+	sta FME_PARAM
+
+/*
+ * Reset state: timer off, ROM banks 0-2 at $8000-$dfff, RAM bank 0 at $6000,
+ * CHR banks 0-7 in order, one nametable. Changes AC and X.
+ */
+#define	MAPPER_INIT()		\
+	.(:			\
+	MAPPER_TIMER_STOP():	\
+	ldx #7:			\
+chr	stx FME_CMD:		\
+	stx FME_PARAM:		\
+	dex:			\
+	bpl chr:		\
+	lda #0:			\
+	MAPPER_ROMBANK8():	\
+	lda #1:			\
+	MAPPER_ROMBANKA():	\
+	lda #2:			\
+	MAPPER_ROMBANKC():	\
+	lda #0:			\
+	MAPPER_RAMBANK():	\
+	lda #FME_MIRROR:	\
+	sta FME_CMD:		\
+	lda #2:			\
+	sta FME_PARAM:		\
+	.)
