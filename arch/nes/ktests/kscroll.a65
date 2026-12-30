@@ -1,0 +1,120 @@
+/*
+ * Three tasks print lines to the same console at the same time, more than fit
+ * on the screen. tools/run_tests.py checks what is left at the end.
+ */
+
+#define	T_CONSOLE
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kscroll")
+	PROGRAM(taskb,"taskb")
+	PROGRAM(taskc,"taskc")
+	PROGRAMS_END
+
+#include "conlib.i65"
+
+t_name	.asc "kscroll",0
+
+#define	LINES	20		/* for each task */
+
+	.data
+sem	.dsb 1
+go	.dsb 1
+ready	.dsb 1
+	.text
+
+test	.(
+	jsr con_open
+	bcs bad
+	jsr GETSEM
+	bcs bad
+	stx sem
+	inc go
+	lda #"A"
+	jsr lines
+wait	jsr YIELD
+	lda ready
+	cmp #3
+	bne wait
+	lda #<text
+	ldy #>text
+	jmp con_puts
+bad	FAIL(1)
+
+text	.asc "All tasks are done.",0
+	.)
+
+taskb	.(
+	jsr YIELD
+	lda go
+	beq taskb
+	lda #"B"
+	jsr lines
+	jmp TERM
+	.)
+
+taskc	.(
+	jsr YIELD
+	lda go
+	beq taskc
+	lda #"C"
+	jsr lines
+	jmp TERM
+	.)
+
+/* print the lines of the task with the name in AC */
+lines	.(
+	ldy #0
+	pha
+loop	ldx sem			; one line at a time
+	sec
+	jsr PSEM2
+	bcs bad
+	tya
+	pha
+	lda #<text1
+	ldy #>text1
+	jsr con_puts
+	tsx
+	lda $0102,x
+	jsr con_putc
+	lda #<text2
+	ldy #>text2
+	jsr con_puts
+	pla
+	pha
+	ldx #"0"-1		; two digits
+	sec
+tens	inx
+	sbc #10
+	bcs tens
+	adc #10+"0"
+	pha
+	txa
+	jsr con_putc
+	pla
+	jsr con_putc
+	lda #TC_CR
+	jsr con_putc
+	lda #TC_LF
+	jsr con_putc
+	ldx sem
+	jsr VSEM
+	bcs bad
+	jsr YIELD
+	pla
+	tay
+	iny
+	cpy #LINES
+	bne loop
+	pla
+	inc ready
+	lda #0
+	rts
+bad	FAIL(2)
+
+text1	.asc "Task ",0
+text2	.asc " prints line ",0
+	.)
+
+#include "ktestend.i65"

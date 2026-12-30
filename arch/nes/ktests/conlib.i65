@@ -1,0 +1,75 @@
+/*
+ * Output to the console for the kernel tests. Include it after PROGRAMS_END, as
+ * the list of programs has to follow ktestlib.i65 directly. Define T_CONSOLE
+ * before ktestlib.i65, so that the test keeps its hands off the PPU.
+ */
+
+#include "tcdefs.i65"
+
+	.data
+stream	.dsb 1
+	.text
+
+/* connect a new stream to video1; C=1 on error */
+con_open .(
+	ldy #0
+copy	lda name,y
+	sta PCBUF,y
+	iny
+	cmp #0
+	bne copy
+	lda #DC_GNUM
+	jsr DEVCMD
+	bcs end
+	txa
+	pha
+	jsr GETSTR
+	stx stream
+	pla
+	bcs end
+	tax
+	pha
+	ldy stream
+	lda #DC_GS
+	jsr DEVCMD
+	pla
+	bcs end
+	tax
+	lda #DC_TX_ON
+	jsr DEVCMD
+end	rts
+
+name	.asc "video1",0
+	.)
+
+/* print the character in AC; keeps YR */
+con_putc .(
+	pha
+loop	pla
+	pha
+	ldx stream
+	jsr PUTC
+	bcc done
+	cmp #E_SFULL
+	bne bad
+	jsr YIELD
+	jmp loop
+done	pla
+	rts
+bad	FAIL($f0)
+	.)
+
+/* print the zero terminated string at AC/YR, only one task at a time */
+con_puts .(
+	sta ptr
+	sty ptr+1
+	ldy #0
+loop	lda (ptr),y
+	beq done
+	jsr con_putc
+	iny
+	bne loop
+	inc ptr+1
+	bne loop
+done	rts
+	.)

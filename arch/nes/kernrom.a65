@@ -1,5 +1,5 @@
 /*
- * The fixed ROM bank at $e000: kernel, NES specific code and CPU vectors.
+ * The fixed ROM bank at $e000: kernel, console and CPU vectors.
  *
  * Internal RAM:
  *
@@ -7,8 +7,8 @@
  *	$0040-$00ff	zero page of the programs
  *	$0100-$01ff	stacks of the threads, then the system stack
  *	$0200-$02ff	PCBUF
- *	$0300-$047f	kernel .data
- *	$0480-$077f	kernel .bss
+ *	$0300-$04bf	kernel .data
+ *	$04c0-$077f	kernel .bss
  *	$0780-$07ff	free, the kernel tests use it
  *
  * .data is not initialized, as everywhere in a ROM kernel.
@@ -18,7 +18,7 @@
 #define	NOMMU
 #undef	CMOSCPU
 #undef	STACKCOPY
-#undef	NMIDEV
+#define	NMIDEV
 #undef	NMIRESET
 
 #define	NEED_CHECKCHLD
@@ -43,7 +43,63 @@ kbss
 kstart
 
 .(
+#define	ROMSTART	romlist
+
+.(				; hides the kernel labels from the console code
 #include "kernel/kernel.a65"
+&v_nmi	=pnmi
+&v_reset =preset
+&v_irq	=pirq
+.)
+
+/* starts with the devices of this bank, then continues with the programs */
+romlist	.word PROGSTART
+	.byt PK_DEV+PK_AUTOEXEC
+	.word devices
+	.byt 0,0,0,0,0
+	.asc "devices",0
+
+/*
+ * The console needs its RAM bank. Its device entries are replaced by these,
+ * which map that bank, call the original and map the old bank again. DEVCMD
+ * and the timer call them with interrupts disabled.
+ */
+devices	.word dev2
+	jmp video1
+	.asc "video1",0
+dev2	.word listend
+	jmp video2
+	.asc "video2",0
+listend	.word $ffff
+
+	.data
+devac	.byt 0
+devxr	.byt 0
+	.text
+
+#define	WITH_CONBANK(address)	\
+	sta devac:		\
+	lda rambank:		\
+	pha:			\
+	lda #CONBANK:		\
+	jsr setbank:		\
+	lda devac:		\
+	jsr address:		\
+	jmp devret
+
+video1	WITH_CONBANK(con_video1)
+video2	WITH_CONBANK(con_video2)
+
+devret	sta devac
+	stx devxr
+	pla
+	jsr setbank
+	ldx devxr
+	lda devac
+	rts
+
+#define	CONSOLE_DEVICE	"devices/con_nes.a65"
+#include "devices/console.a65"
 
 /* hardware error, or no task left to run: show a red screen and keep XR */
 nes_halt
@@ -68,11 +124,12 @@ halted	jmp halted
 	.zero
 	.assert *-kzero <= $38, "kernel zero page too large"
 	.data
-	.assert *-kdata <= $180, "kernel .data too large"
+	.assert *-kdata <= $1c0, "kernel .data too large"
 	.bss
-	.assert *-kbss <= $300, "kernel .bss too large"
+	.assert *-kbss <= $2c0, "kernel .bss too large"
 	.text
 
 	.dsb kstart+$1ff4-*, $ff
-#include "kernel/end.a65"
+	.byt D_D,D_M,D_Y,VA,VB,VC	; as in kernel/end.a65
+	.word v_nmi, v_reset, v_irq
 .)

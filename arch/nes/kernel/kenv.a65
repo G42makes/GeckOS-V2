@@ -57,6 +57,15 @@
 &&enmem  = notimp	; to enable memory blocks to the kernel
 &&setblk = notimp	; to set memory blocks in MMU mapping
 
+	.data
+&rambank .byt 0			; bank at RAMWIN; 0 after reset
+	.text
+
+/* map the RAM bank in AC; changes AC and XR. With interrupts disabled only. */
+&setbank sta rambank
+	MAPPER_RAMBANK()
+	rts
+
 &inienv .(
 	ldx #<-1
 	stx actThread

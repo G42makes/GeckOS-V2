@@ -39,7 +39,7 @@ XA = xa -k -XMASM -Iinclude -I. -Itests -Iktests -I../../include -I../.. -DPRGRA
 BUILD = build/$(MAPPER)-$(PRGRAM)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)
 SOURCES = $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
-KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../include/*.i65)
+KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 devices/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../devices/*.a65 ../../include/*.i65)
 
 all: $(ROMS)
 
@@ -49,8 +49,9 @@ $(BUILD):
 $(BUILD)/header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
 	$(XA) -o $@ $<
 
-$(BUILD)/font.chr: font.a65 Makefile | $(BUILD)
-	$(XA) -o $@ $<
+$(BUILD)/font.chr: font.a65 tools/mkchr.py Makefile | $(BUILD)
+	$(XA) -o $(BUILD)/font.bin $<
+	python3 tools/mkchr.py $(BUILD)/font.bin $@
 
 # PRG ROM banks 0-2 are switchable, bank 3 is the fixed one with the test
 $(BUILD)/banks.bin $(BUILD)/banks.lab &: tests/lib/banks.a65 $(SOURCES) Makefile | $(BUILD)
@@ -64,7 +65,7 @@ $(HWTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: tests/%.a65 $(SOURCES) Makefile | $
 # Kernel in the fixed bank, test programs in the others. The segment addresses
 # are explained in kernrom.a65.
 $(BUILD)/kernrom.bin: kernrom.a65 $(KSOURCES) Makefile | $(BUILD)
-	$(XA) -R -bt 57344 -bz 8 -bd 768 -bb 1152 -o $(BUILD)/kernrom.o65 -l $(BUILD)/kernrom.lab $<
+	$(XA) -R -bt 57344 -bz 8 -bd 768 -bb 1216 -o $(BUILD)/kernrom.o65 -l $(BUILD)/kernrom.lab $<
 	reloc65 -xt -o $@ $(BUILD)/kernrom.o65
 
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)

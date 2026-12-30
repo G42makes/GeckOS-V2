@@ -87,7 +87,7 @@ dname	lda dtext,y
 	lda #DC_GNUM
 	jsr DEVCMD
 	bcs baddev
-	cpx #0
+	cpx #2			; after the two consoles
 	bne baddev
 	jmp timing
 

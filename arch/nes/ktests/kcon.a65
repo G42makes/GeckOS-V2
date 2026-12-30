@@ -1,0 +1,86 @@
+/*
+ * Text and control codes on the console. tools/run_tests.py compares the screen
+ * with what it has to look like.
+ */
+
+#define	T_CONSOLE
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kcon")
+	PROGRAMS_END
+
+#include "conlib.i65"
+
+t_name	.asc "kcon",0
+
+test	.(
+	lda #0			; fill the last 2K of the own RAM bank
+	jsr fill
+	jsr con_open
+	bcs bad
+	lda #<text
+	ldy #>text
+	jsr con_puts
+	lda #1			; must still be there
+	jmp fill
+bad	FAIL(1)
+	.)
+
+/*
+ * The screens are at the same address in another bank. AC=0 fills this one,
+ * AC=1 checks it. With 8K there is only one bank, so there is nothing to do.
+ */
+fill	.(
+#if PRGRAM == 8
+	rts
+#else
+	sta tmp
+	lda #0
+	sta ptr
+	ldx #VIDPAGE
+page	stx ptr+1
+	ldy #0
+byte	tya			; differs in each page, and is not only text
+	eor ptr+1
+	pha
+	lda tmp
+	bne check
+	pla
+	sta (ptr),y
+	jmp next
+check	pla
+	cmp (ptr),y
+	bne bad
+next	iny
+	bne byte
+	inx
+	cpx #>RAMEND
+	bne page
+	rts
+bad	FAIL(2)
+#endif
+	.)
+
+#define	CRLF	TC_CR,TC_LF
+
+/* a zero ends the text, so column 0 is reached with TC_CR */
+text	.byt TC_FF,TC_ATTR,TC_ATTR_REV
+	.asc "      GeckOS for the NES        ",TC_ATTR,0+$80
+	.asc CRLF,"Multitasking on a 6502 with",CRLF
+	.asc "2 KB of RAM and a cartridge.",CRLF,CRLF
+	.asc " !",$22,"#$%&'()*+,-./0123456789:;<=>?"
+	.asc "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[",$5c,"]",$5e,"_"
+	.asc "`abcdefghijklmnopqrstuvwxyz{|}~",CRLF,CRLF
+	; the codes for editing
+	.asc "backspaXX",TC_BS,TC_BS,"ce",CRLF
+	.asc "deXlete",TC_CLFT,TC_CLFT,TC_CLFT,TC_CLFT,TC_CLFT,TC_DEL,CRLF
+	.asc "inert",TC_CLFT,TC_CLFT,TC_CLFT,TC_INS,"s",CRLF
+	.asc "clear to the end of the line",TC_CPOS,12,5,TC_CLL,CRLF
+	; the window has two lines, so it scrolls
+	.asc TC_CPOS,14,4,TC_WLO,TC_CPOS,1,15,TC_WRU,TC_HOME
+	.asc "one",CRLF,"two",CRLF,"three",TC_WCLS
+	; the corners, except the last one, which would scroll
+	.asc TC_CPOS,CON_ROWS-1,1,TC_CR,"L",TC_CPOS,CON_ROWS-1,30,"R"
+	.asc TC_CPOS,18,1,TC_CR,TC_ATTR,TC_ATTR_REV," Ready ",TC_ATTR,$80," ",0
+
+#include "ktestend.i65"

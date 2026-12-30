@@ -15,7 +15,18 @@
 
 #define	RAMBANKS	(PRGRAM/8)	/* number of 8K banks at RAMWIN */
 #define	RAMWIN		$6000
-#define	RAMEND		(RAMWIN+$2000)
+
+/*
+ * The consoles need 2K, at the end of the last bank. That is only taken from
+ * the programs if there is no other bank.
+ */
+#define	CONBANK		(RAMBANKS-1)
+#define	VIDPAGE		$78
+#if PRGRAM == 8
+#define	RAMEND		$7800		/* end of the RAM for programs */
+#else
+#define	RAMEND		$8000
+#endif
 
 /* NES 2.0 RAM size code: size = 64 << code */
 #if PRGRAM == 8
@@ -46,7 +57,7 @@
 /*
  * Kernel tables. They are in the internal RAM, see kernrom.a65 for its use.
  */
-#define	ROMSTART	$8000		/* list of programs to start */
+#define	PROGSTART	$8000		/* list of programs to start */
 #define	ANZSTRM		8		/* streams, 70 bytes each */
 #define	ANZSEM		8		/* semaphores, multiple of 8 */
 #define	SYSSEM		8		/* system semaphores, multiple of 8 */
@@ -59,6 +70,15 @@
 #define	IRQCNT		3		/* timer ticks per time slice */
 #define	MAXFS		4		/* fileserver tasks */
 #undef	MAP_ZERO
+
+/*
+ * Console. TVs do not show the first and the last of the 30 rows. The colors
+ * are those of the PPU: $0f is black, $30 white, $2a green, $28 yellow.
+ */
+#define	CON_ROWS	28
+#define	CON_TOP		1		/* rows left empty above */
+#define	CON_BGCOL	$0f
+#define	CON_TXTCOL	$3a
 
 /* PPU, APU and input registers */
 #define	PPUCTRL		$2000

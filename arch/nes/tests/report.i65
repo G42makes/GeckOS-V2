@@ -6,6 +6,9 @@
  *
  * Needs the texts TXT_TITLE, TXT_PASS and TXT_FAIL, the name of the test at
  * t_name and the subroutine test.
+ *
+ * With T_CONSOLE defined nothing is shown, and the system keeps running at the
+ * end, so that the output of the test stays on the screen.
  */
 
 #define	T_RUNNING	$01
@@ -50,6 +53,10 @@ run_test
 	sta t_magic+1
 	lda #T_RUNNING
 	sta t_state
+#ifndef T_CONSOLE
+	lda #0			; the kernel has its console running
+	sta PPUCTRL
+	sta PPUMASK
 
 	; palette: white on black
 	lda #$3f
@@ -81,10 +88,22 @@ blank	sta PPUDATA
 
 	PRINT(2,TXT_TITLE)
 	PRINT(4,t_name)
+#endif
 
 	jsr test
 
 	lda #T_PASS
+#ifdef T_CONSOLE
+	sta t_state
+halt	jmp halt
+
+test_fail
+	sei
+	sta t_code
+	lda #T_FAIL
+	sta t_state
+	bne halt		; always
+#else
 	pha
 	jsr quiet
 	PRINT(6,TXT_PASS)
@@ -112,6 +131,7 @@ vbl	bit PPUSTATUS
 	pla
 	sta t_state
 halt	jmp halt
+#endif
 
 /* interrupts off, texts mapped */
 quiet	sei
