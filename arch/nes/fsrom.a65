@@ -32,10 +32,14 @@
 #define	E_NAME		5	/* null-terminated name, then data */
 
 #define	PATLEN		16	/* max pattern length for FS_OPEN_DR */
+#define	FBUFLEN		63	/* what fits into a stream */
+#define	DIRBUFLEN	32	/* FS_DIR_NAME, and a name with up to 15 characters */
 
 	.zero
 ep	.word 0			; current entry in fsrom.bin ($a000..$bfff)
 dp	.word 0			; current data byte or pattern
+bptr	=ep			; block for SC_PUTB: address and length, only used
+blen	=dp			; when the others are not needed
 
 	.data
 owntask	.byt 0
@@ -43,11 +47,12 @@ anz	.byt 0			; number of open files
 slot	.byt 0			; index * F_SLEN
 client	.byt 0
 ebank	.byt 0			; ROM bank of ep (or dp)
-rbyte	.byt 0			; temp byte for read_ep / read_dp
+rbyte	.byt 0			; temp byte for read_ep
+sent	.byt 0
+fbuf	.dsb FBUFLEN		; part of a file
 ftab	.dsb MAXFILE*F_SLEN
 dirpat	.dsb MAXFILE*PATLEN	; wildcard pattern per slot
-dirbuf	.dsb 32			; one FS_DIR_* entry being streamed
-dirlen	.byt 0			; length of current dirbuf entry
+dirbuf	.dsb DIRBUFLEN		; one FS_DIR_* entry
 
 	.text
 
@@ -78,23 +83,38 @@ read_ep	.(
 	rts
 	.)
 
-/* read byte at (dp),y in ROM bank ebank -> AC; preserves X and Y */
-read_dp	.(
+/* copy sent bytes at dp in ROM bank ebank to fbuf */
+read_block .(
 	php
 	sei
-	txa
-	pha
 	lda ebank
 	MAPPER_ROMBANKA()
-	lda (dp),y
-	sta rbyte
+	ldy #0
+copy	lda (dp),y
+	sta fbuf,y
+	iny
+	cpy sent
+	bne copy
 	lda #1
 	MAPPER_ROMBANKA()
-	pla
-	tax
-	lda rbyte
 	plp
 	rts
+	.)
+
+/* send blen bytes at bptr to the stream of slot, C=1 and the error in AC if not
+ * all of them fit. blen is what is left. */
+send_block .(
+loop	ldx slot
+	lda ftab+F_STR,x
+	tax
+	ldy #<bptr
+	lda #SC_PUTB
+	jsr STRCMD
+	bcs end
+	lda blen
+	bne loop
+	clc
+end	rts
 	.)
 
 prg	.(
@@ -389,44 +409,75 @@ sendfile .(
 	sta dp
 	lda ftab+F_PTR+1,x
 	sta dp+1
-loop	lda ftab+F_LEN,x
+	lda ftab+F_LEN,x
 	ora ftab+F_LEN+1,x
-	beq eof
-	ldy #0
-	jsr read_dp
+	bne more
+	jmp close
+more	lda ftab+F_LEN+1,x	; length of the next block
+	bne max
+	lda ftab+F_LEN,x
+	cmp #FBUFLEN
+	bcc len
+max	lda #FBUFLEN
+len	sta sent
+	lda dp+1		; not over the end of the bank
+	cmp #>(FSROM_WIN+$1f00)
+	bne fits
+	lda #0
+	sec
+	sbc dp
+	beq fits
+	cmp sent
+	bcs fits
+	sta sent
+fits	jsr read_block
+	lda sent
+	sta blen
+	lda #0
+	sta blen+1
+	lda #<fbuf
+	sta bptr
+	lda #>fbuf
+	sta bptr+1
+	jsr send_block
+	php
 	pha
-	lda ftab+F_STR,x
-	tax
-	pla
-	jsr PUTC
 	ldx slot
-	bcs err
-	inc dp
-	bne inc1
-	inc dp+1
-	lda dp+1
-	cmp #>(FSROM_WIN+$2000)
-	bcc inc1
-	lda #>FSROM_WIN
-	sta dp+1
-	inc ebank
-inc1	lda ftab+F_LEN,x
-	bne dec1
+	lda sent
+	sec
+	sbc blen
+	sta sent
+	lda ftab+F_LEN,x
+	sec
+	sbc sent
+	sta ftab+F_LEN,x
+	bcs len1
 	dec ftab+F_LEN+1,x
-dec1	dec ftab+F_LEN,x
-	jmp loop
+len1	lda ftab+F_PTR,x
+	clc
+	adc sent
+	sta ftab+F_PTR,x
+	bcc ptr1
+	inc ftab+F_PTR+1,x
+	lda ftab+F_PTR+1,x
+	cmp #>(FSROM_WIN+$2000)
+	bcc ptr1
+	lda #>FSROM_WIN
+	sta ftab+F_PTR+1,x
+	inc ftab+F_BANK,x
+ptr1	pla
+	plp
+	bcs err
+	jmp sendfile
 err	cmp #E_NUL
 	beq close
-	; E_SFULL: save pointer and bank, try again next tick
-	lda ebank
-	sta ftab+F_BANK,x
-	lda dp
-	sta ftab+F_PTR,x
-	lda dp+1
-	sta ftab+F_PTR+1,x
-	rts
-eof
-close	lda ftab+F_STR,x
+	rts			; E_SFULL: the rest later
+	.)
+
+/* close the stream and free the slot */
+close	.(
+	ldx slot
+	lda ftab+F_STR,x
 	tax
 	lda #SC_EOF
 	jsr STRCMD
@@ -436,13 +487,28 @@ close	lda ftab+F_STR,x
 	rts
 	.)
 
-/* stream directory entries for slot XR */
+/*
+ * Stream directory entries for slot XR. An entry is only sent when all of it fits
+ * into the stream, as all slots share dirbuf.
+ */
 dodir	.(
-	; F_LEN+1 = byte offset within dirbuf (0 = need to build next entry)
-	lda ftab+F_LEN+1,x
-	beq build
-	jmp sendbuf
-build
+	lda ftab+F_STR,x
+	tax
+	lda #SC_STAT
+	jsr STRCMD
+	cmp #E_NUL		; nobody reads it
+	bne read
+	jmp close
+read
+	ldx slot
+	lda ftab+F_STR,x
+	tax
+	lda #SC_NUMBYTES	; free bytes
+	jsr STRCMD
+	cmp #DIRBUFLEN
+	bcs room
+	rts
+room	ldx slot
 	; build next entry in dirbuf
 	lda ftab+F_LEN,x
 	bne nextfile
@@ -464,14 +530,13 @@ z0	sta dirbuf,y
 	sta dirbuf+FS_DIR_NAME+2
 	lda #0
 	sta dirbuf+FS_DIR_NAME+3
-	lda #FS_DIR_NAME+4
-	sta dirlen
-	jmp sendbuf
+	ldx #FS_DIR_NAME+4
+	jmp senddir
 
 nextfile
 	lda ftab+F_BANK,x
 	bne havefile
-	jmp eof
+	jmp close
 havefile
 	sta ebank
 	lda ftab+F_PTR,x
@@ -493,7 +558,9 @@ havefile
 	; check wildcard match
 	jsr patptr
 	jsr match
-	bcs nextfile
+	bcc fill
+	jmp nextfile
+fill
 
 	; fill dirbuf with FS_DIR_* entry
 	ldy #E_LEN
@@ -514,42 +581,23 @@ z1	sta dirbuf,y
 	sta dirbuf+FS_DIR_MODE
 	ldy #E_NAME
 	ldx #FS_DIR_NAME
-cpn	jsr read_ep
+cpn	jsr read_ep		; at most MAXNAME in tools/mkfsrom.py
 	sta dirbuf,x
 	inx
 	iny
 	cmp #0
 	bne cpn
-	stx dirlen
-	ldx slot
 
-sendbuf	ldy ftab+F_LEN+1,x
-	cpy dirlen
-	bcs donebuf
-	lda dirbuf,y
-	pha
-	lda ftab+F_STR,x
-	tax
-	pla
-	jsr PUTC
+senddir	stx blen
+	lda #0
+	sta blen+1
+	lda #<dirbuf
+	sta bptr
+	lda #>dirbuf
+	sta bptr+1
+	jsr send_block
 	ldx slot
-	bcs err
-	inc ftab+F_LEN+1,x
-	jmp sendbuf
-donebuf	lda #0
-	sta ftab+F_LEN+1,x
-	rts
-err	cmp #E_NUL
-	beq eof
-	rts
-eof	lda ftab+F_STR,x
-	tax
-	lda #SC_EOF
-	jsr STRCMD
-	ldx slot
-	lda #ST_FREE
-	sta ftab+F_STATE,x
-	rts
+	jmp dodir
 	.)
 
 /* wildcard match: pattern at (dp), filename at (ep)+E_NAME in bank ebank.

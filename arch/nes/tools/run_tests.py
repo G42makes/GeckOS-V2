@@ -250,31 +250,45 @@ def run_geckos(emu, rom):
     if "HELP" not in " ".join(output("help")[1:]).replace(" ", ""):
         raise TestFailure("help prints no list of commands")
     tasks(1)
-    expect("foo", "foo ?")
+    expect("foo", "foo", " ?")
     # The console sends the line with the cursor. The shell skips the prompt.
     keyboard.type("bax")
     keyboard.press("left")
-    expect("r", "bar ?")
-    for _ in range(4):
+    expect("r", "bar", " ?")
+    for _ in range(6):
         keyboard.press("up")
     keyboard.type("\r")
-    if (seen := [row for row in console(emu)[0] if row][-3:]) != ["#foo ? ?", "#bar ?", "#"]:
+    console(emu)
+    keyboard.type("z")      # the new prompt is where that of the next line was
+    if (seen := [row for row in console(emu)[0] if row][-5:]) != ["#foo", " ?", "#zar", " ?", "#"]:
         raise TestFailure(f"RETURN in an old line prints {seen}")
+    keyboard.type("\r")
     output("dir")       # the cursor goes back to the end of the screen
     # ROM file system and lib6502 programs
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
     expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", frames=120)
+    # one line for each file, with its size in 10 columns
+    build = os.path.dirname(rom)
+    names = ("ls", "cat", "ps", "lsh", "color")
+    sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
+             *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
+    expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
+           frames=180)
+    # STOP while a program is loaded does nothing
+    keyboard.type("ls\r")
+    keyboard.press("stop")
+    if (seen := [row for row in console(emu, 180)[0] if row][-8:]) != ["rom", "readme", *names, "#"]:
+        raise TestFailure(f"STOP while ls is loaded prints {seen}")
     if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
         raise TestFailure("cat readme did not print the readme")
     if "fsrom" not in " ".join(output("ps", frames=120)):
         raise TestFailure("ps did not list fsrom")
     if ram_size(rom) >= 65536:
-        expect("cat readme | cat", "cat readme | catGeckOS for the",
-               "NES (drive a:)", frames=240)
+        expect("cat readme | cat", "cat readme | cat", "GeckOS for the NES (drive a:)", frames=240)
     elif ram_size(rom) == 32768:    # no task is left for the second program
-        if not output("ls | cat", frames=240)[0].endswith(" ?"):
+        if output("ls | cat", frames=240)[-1] != " ?":
             raise TestFailure("a pipe without a free task shows no error")
     if ram_size(rom) >= 65536:
         # lsh spans banks 3 and 4, and runs ps as a child task

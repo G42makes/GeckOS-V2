@@ -108,6 +108,7 @@
 #define	IRQCNT		3		/* timer ticks per time slice */
 #define	MAXFS		4		/* fileserver tasks */
 #undef	MAP_ZERO
+#define	STREAM_BLOCKS			/* SC_GETB and SC_PUTB, to load programs faster */
 
 /*
  * Console. TVs do not show the first and the last of the 30 rows.

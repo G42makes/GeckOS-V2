@@ -21,6 +21,7 @@ import sys
 
 BANK_SIZE = 8192
 WIN_BASE = 0xA000
+MAXNAME = 15        # DIRBUFLEN and PATLEN in fsrom.a65
 
 
 def main():
@@ -37,6 +38,8 @@ def main():
         name = os.path.basename(path).lower().encode("ascii") + b"\x00"
         with open(path, "rb") as f:
             data = f.read()
+        if len(name) > MAXNAME + 1:
+            sys.exit(f"{path}: the name is longer than {MAXNAME} characters")
         if len(data) > 0xFFFF:
             sys.exit(f"{path}: larger than 65535 bytes")
         entries.append((name, data))
