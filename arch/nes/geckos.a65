@@ -1,11 +1,13 @@
 /*
- * The programs of geckos.nes: a shell on each of the two screens.
+ * The programs of geckos.nes: a shell on each of the two screens, and the
+ * read-only ROM file system (drive a:).
  *
  * The shell is there twice, as all tasks share the zero page, and each shell
- * needs its own part of it. It fills the three ROM banks from $8000 to $dfff.
+ * needs its own part of it. It fills two ROM banks from $8000 to $bfff; the
+ * third bank ($c000-$dfff) holds lib6502.
  *
  *	.zero	from $0040
- *	.data	from RAMSTART, in the RAM bank of the task
+ *	.data	from RAMSTART+LIBDATA, in the RAM bank of the task
  */
 
 #include "config.i65"
@@ -15,6 +17,8 @@
 #define	OSA2KERNEL	$e000
 #include "kernel.i65"
 
+#define	LIB6502		LIBSTART
+
 #define	ROM
 #define	NOMMU
 #define	ROMSTART	$8000
@@ -23,7 +27,6 @@
 #define	SHORTMON
 #define	SHORTLINE			/* the screen has 32 columns */
 #define	MON_SHORTINFO
-#define	MON_NOEXEC			/* no programs without lib6502 */
 
 /*
  * If a shell ends it starts again. Otherwise its screen would be of no use, and
@@ -54,6 +57,8 @@ shell2
 	.(
 #include "sysapps/mon/mon.a65"
 	.)
+
+#include "fsrom.a65"
 
 	.word $ffff			; end of the list
 
@@ -86,9 +91,15 @@ disconnect .(
 	jmp STRCMD
 	.)
 
+#include "fsrom_data.i65"
+
 	.zero
-	.assert *-gzero <= $c0, "too much zero page used"
+	.assert *-gzero <= $28, "too much zero page used"
 	.data
-	.assert *-gdata <= $7800-RAMSTART, "too much RAM used"
+#ifdef ENVSHARED
+	.assert *-gdata <= HEAPSTART-(RAMSTART+LIBDATA), "too much RAM used"
+#else
+	.assert *-gdata <= $7800-(RAMSTART+LIBDATA), "too much RAM used"
+#endif
 	.text
-	.dsb gtext+$6000-*, $ff
+	.dsb gtext+$4000-*, $ff

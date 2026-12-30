@@ -5,10 +5,10 @@
 nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
-This port is work in progress. The kernel runs several tasks, and there is
-a shell on each of two consoles that can be used with the keyboard. There is no
-file system yet, so the shell can not start programs. lib6502 works, but only a test
-uses it. There are test ROMs that run automatically in an emulator.
+This port is work in progress. The kernel runs several tasks, with a shell on each of
+two consoles, `lib6502` and a read-only file system in the cartridge ROM (`fsrom`,
+drive `a:`) that holds `readme`, `ls` and `cat`. There are test ROMs that run
+automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -244,14 +244,14 @@ _arch/nes/config.i65_. The build stops if they do not fit.
 
 === lib6502
 _arch/nes/librom.a65_ is the library for programs, with its jump table at $c00f. It is
-a ROM bank of its own for $c000. A test that defines KTEST_LIB and is listed in
-LIBTESTS in the Makefile gets it, _geckos.nes_ does not have it yet.
+a ROM bank of its own for $c000. _geckos.nes_ and any test that defines `KTEST_LIB` and
+is listed in `LIBTESTS` in the Makefile include it.
 
 [cols="1,3"]
 |===
-| $0040-$0063 | zero page of the shells
-| $0064-$0087 | zero page of the library
-| $0088-$00ff | zero page for programs. The library gives each one a part of it.
+| $0040-$0067 | zero page of the shells and `fsrom`
+| $0068-$008b | zero page of the library
+| $008c-$00ff | zero page for programs. The library gives each one a part of it.
 | $07c0-$07ff | table of the tasks that own these parts
 | $6280-$62ff | data of the library, in the RAM bank of each task
 | $6300- | heap of the task, for programs and `malloc`
@@ -353,11 +353,14 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
 | KILL 0E 0 | end the task 0E with return code 0. The screen of a shell that was
   killed stays unused until the next reset.
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
+| DIR, TYPE readme | list files on drive `a:`, or print a file
+| ls, cat readme | run the `lib6502` programs from the ROM file system. Note that
+  `ls -l` prints garbled sizes because `apps/common.a65` uses 6502 BCD mode, which
+  the NES 2A03 CPU does not implement.
 | LOGOFF | start the shell again
 |===
 
-An error is shown as a question mark. That is also the result of unknown commands and of
-all commands for files, such as DIR, as there is no file system yet.
+Commands that write to the file system fail, as drive `a:` is read-only.
 
 The console works in line mode. The cursor keys move freely on the screen, and RETURN
 sends the line with the cursor. So an earlier command can be changed and run again.
@@ -408,6 +411,29 @@ pauses the emulator, press it again to continue.
 
 `Clock skew detected`::
   Harmless, the clocks of Windows and WSL differ a little.
+
+== UPSTREAM BUG FIXES
+Bugs found in shared GeckOS code while porting to the NES, kept here as candidates for
+upstream pull requests:
+
+* `c054ed1` -- `kernel/tasks.a65`: two writes to the wrong table entry (clearing a byte
+  in the lock table when an orphaned task ends, and indexing `taskTab` with the wrong
+  register).
+* `392914d` -- `kernel/tasks.a65`: do not count already-ended threads when a task ends.
+* `10b89d2` -- `lib6502`:
+  - `libfile.a65`: `fopen`, `fopendir` and `fcmd` waited forever if no file server has
+    the drive (missing carry check after `SEND`).
+  - `libfile.a65`: `fopen` with an illegal mode kept `LSEM_FILE`; `fcmd` with an
+    illegal command kept `SEM_SENDBUF`; `fopendir` kept `LSEM_FILE` if the path is too
+    long.
+  - `libfile.a65`: `chdir` with an absolute path and no drive did not replace the old
+    path.
+  - `libfile.a65`: `cwd` returned success when the buffer was too small.
+  - `libmem.a65`: `realloc` did not merge the old block with a free block before it
+    (with a new test case in _tests/lib6502/mem_).
+  - `libexec.a65`: `doload` declared `cp .word` without a value.
+* Not fixed yet: `apps/common.a65` uses 6502 BCD mode (`sed`) in `long2bcd`, which the
+  NES 2A03 CPU does not implement (visible in `ls -l`).
 
 == SEE ALSO
 link:build.7.adoc[build(7)],

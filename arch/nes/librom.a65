@@ -39,7 +39,7 @@ Zerostart =PROGZERO
 #include "lib6502/lib6502.a65"
 
 	.zero
-	.assert *-lzero <= PROGZERO-$64, "too much zero page used"
+	.assert *-lzero <= PROGZERO-$68, "too much zero page used"
 	.data
 	.assert *-ldata <= LIBDATA, "too much RAM used"
 	.text
