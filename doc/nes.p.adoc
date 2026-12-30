@@ -1,0 +1,215 @@
+= NES(P)
+:doctype: manpage
+
+== NAME
+nes - describes the GeckOS port to the NES and Famicom
+
+== DESCRIPTION
+This port is work in progress. So far there is a build environment, support code
+for the cartridge mapper and the keyboard, and test ROMs that run automatically
+in an emulator. The kernel does not run yet.
+
+The port needs a cartridge with a mapper that provides RAM and a timer
+interrupt. The Family BASIC keyboard is the input device.
+
+== QUICKSTART
+On Windows with WSL, in the top directory of the repository in a WSL shell:
+
+----
+arch/nes/tools/setup.sh
+make -C arch/nes test
+----
+
+The last line of the output has to be `4 of 4 tests ok`.
+
+== SETUP
+
+=== Requirements
+
+* Windows with WSL. Ubuntu 24.04 is what is used for testing.
+* In WSL: make, gcc, python3 and curl
+  (`sudo apt-get install build-essential python3 curl`)
+* On Windows: the .NET 8 runtime,
+  https://dotnet.microsoft.com/download/dotnet/8.0
+
+The ROMs are built in WSL, while the emulator is a Windows program. This way
+Cursor on Windows can use the same emulator for debugging.
+
+=== What setup.sh does
+It needs no root access and puts everything into the directory _.tools_, which
+git ignores. Running it again only updates what has changed.
+
+* It builds the cross assembler xa 2.4.1 from source. GeckOS needs its `-k`
+  option, which the 2.4.0 package of Ubuntu 24.04 does not have.
+* It downloads mesen2-mcp, a version of the Mesen emulator that is controlled
+  by other programs using MCP (Model Context Protocol):
+  https://github.com/Azarem/mesen2-mcp
+
+Both are pinned to a version and a checksum at the top of _setup.sh_.
+
+== BUILDING
+
+[cols="1,3"]
+|===
+| `make -C arch/nes` | build the test ROMs
+| `make -C arch/nes test` | build and run them
+| `make -C arch/nes test-all` | run them with 8, 32, 128 and 512 KB of RAM
+| `make -C arch/nes clean` | remove all build output
+|===
+
+These options can be added to each of them:
+
+MAPPER=fme7::
+  The cartridge mapper. Only `fme7` exists at this time.
+PRGRAM=512::
+  Cartridge RAM in KB: 8, 16, 32, 64, 128, 256 or 512.
+TESTS="boot ram"::
+  Only build and run these tests.
+
+The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
+(_.nes_) and its labels for the emulator (_.mlb_).
+
+== TESTS
+
+[cols="1,4"]
+|===
+| boot | starts, shows text and switches the ROM banks
+| ram | writes to all pages of all RAM banks, then checks them. The emulator
+  is also checked for having exactly the RAM that was configured.
+| irq | the mapper timer interrupts every 20 ms, compared to the video frames
+| keyboard | all 72 keys and combinations with shift and control. Not run by
+  default, see below.
+| fail | fails on purpose, to show that failures are noticed
+|===
+
+A failure looks like this, with the code of the failed check, the registers at
+that point and a picture of the screen:
+
+----
+FAIL  build/fme7-512/ram.nes: code $01, A=$3F X=$00 Y=$60, screen: build/fme7-512/ram.png
+----
+
+The code is the parameter of the FAIL macro in the source of the test. If a test
+does not finish within 30 seconds of NES time, the program counter is shown with
+the nearest label instead.
+
+=== The keyboard test
+This test needs an emulator that can press keys of the Family BASIC keyboard.
+The release that _setup.sh_ installs can not do that. The `set_keyboard` tool
+that is missing is in the `nes-keyboard` branch of a fork:
+https://github.com/G42makes/mesen2-mcp/pull/1
+
+To use it:
+
+. Enable the workflows on the Actions page of the fork, and run _Build MCP
+  server_ for the `nes-keyboard` branch.
+. Publish the _mesen2-mcp-win-x64.zip_ that it builds as a release of the fork.
+. Change `MCP_REPO`, `MCP_VERSION` and `MCP_SHA256` in _setup.sh_ to that release
+  and run it.
+. Run `make -C arch/nes test TESTS=keyboard`. If it passes, remove `keyboard`
+  from `EXTRATESTS` in _arch/nes/Makefile_, so that it always runs.
+
+=== Adding a test
+Add _arch/nes/tests/<name>.a65_. The Makefile finds it by itself.
+_tests/testlib.i65_ describes what it has to contain, _tests/fail.a65_ is the
+shortest example. A test that needs input also gets a function in `DRIVERS` in
+_tools/run_tests.py_.
+
+== DEBUGGING IN CURSOR
+_.cursor/mcp.json_ adds the emulator to Cursor as the MCP server `mesen-nes`.
+Run _setup.sh_ first, then enable the server in the MCP settings of Cursor.
+
+Build the ROMs and ask the agent for what you want to know, for example:
+
+----
+Load arch/nes/build/fme7-512/irq.nes with its labels, stop at the label "tick"
+and show the registers and the RAM at "ticks".
+----
+
+These are the tools that are used most. ROMs and labels need absolute Windows
+paths.
+
+[cols="1,3"]
+|===
+| `load_rom` | load a ROM; with `paused` it stops before the first instruction
+| `load_labels` | load the _.mlb_ file of the ROM
+| `get_label_address` | address and memory type of a label
+| `set_breakpoints` | stop at an address. Use the address and memory type from
+  `get_label_address`, so that the right bank is meant.
+| `run_until` | run until a memory location has a value
+| `read_memory` | read memory. `nesMemory` is what the CPU sees,
+  `nesInternalRam`, `nesWorkRam` and `nesPrgRom` are the whole chips.
+| `set_keyboard` | press keys of the Family BASIC keyboard, only in the fork (see
+  above)
+| `take_screenshot` | picture of the screen
+|===
+
+xa writes labels, but no line numbers. So the debugger shows labels and
+disassembled code, not the source.
+
+== MEMORY MAP
+With the FME-7 mapper:
+
+[cols="1,3"]
+|===
+| $0000-$07ff | internal RAM
+| $2000-$401f | PPU, APU and input registers
+| $6000-$7fff | 8K RAM bank, selected with `MAPPER_RAMBANK`
+| $8000-$9fff | 8K ROM bank, selected with `MAPPER_ROMBANK8`
+| $a000-$bfff | 8K ROM bank, selected with `MAPPER_ROMBANKA`
+| $c000-$dfff | 8K ROM bank, selected with `MAPPER_ROMBANKC`
+| $e000-$ffff | the last 8K of the ROM, fixed
+|===
+
+Only 8K of the cartridge RAM are visible at a time, however much there is.
+
+=== Mappers
+
+FME-7 (iNES mapper 69)::
+  Has a timer that counts CPU cycles and up to 512 KB of RAM. The otherwise
+  compatible Sunsoft 5A and 5B chips stop at 256 KB.
+
+To add a mapper, add _mapper/<name>.i65_ with the same MAPPER_* macros as
+_mapper/fme7.i65_, and _mapper/<name>.mk_ with the possible RAM sizes. The
+Makefile then accepts it as `MAPPER=<name>`.
+
+== KEYBOARD
+_arch/nes/keyboard.a65_ reads the Family BASIC keyboard. `kbd_getkey` returns each
+key press once, using the codes of _include/tcdefs.i65_ for the special keys.
+
+* DEL is backspace, shift-DEL deletes the character under the cursor.
+* The yen key gives a backslash.
+* The characters ` { | } ~ have no keys. They are on shift with @ [ yen ] ^.
+* STOP is 3, F1 to F8 are $f1 to $f8. KANA and GRPH have no function yet.
+
+The ROM header asks for this keyboard, so emulators connect it by themselves.
+
+== TROUBLESHOOTING
+
+`Unknown option 'k'` or `Syntax error` in _kernel.i65_ when building other ports::
+  The first one means that xa is older than 2.4.1. The second one comes from a
+  Windows checkout: _include/kernel.i65_ and other files are symbolic links, which
+  git for Windows replaces by text files. Build the other ports in a clone
+  inside of the WSL file system. The NES tests do not use these files.
+
+`$'\r': command not found`::
+  The files have Windows line endings, from a checkout made before
+  _.gitattributes_ was added. Without uncommitted changes, this fixes it:
+  `git rm -r -q --cached . && git reset --hard`
+
+`could not replace .tools/mesen2-mcp`::
+  The emulator is running. Disable `mesen-nes` in Cursor, run _setup.sh_ again
+  and enable it again.
+
+`Clock skew detected`::
+  Harmless, the clocks of Windows and WSL differ a little.
+
+== SEE ALSO
+link:build.7.adoc[build(7)],
+link:porting.7.adoc[porting(7)],
+link:nommu.7.adoc[nommu(7)],
+https://www.nesdev.org/wiki/Sunsoft_FME-7,
+https://www.nesdev.org/wiki/Family_BASIC_Keyboard
+
+== REPORTING BUGS
+Please report bugs at https://github.com/G42makes/GeckOS-V2/issues

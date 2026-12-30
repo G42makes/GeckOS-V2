@@ -1,0 +1,80 @@
+/*
+ * All of the PRG RAM is there. Every page of every bank gets a tag made of its
+ * bank and page number. They are only checked after all of them are written, so
+ * a bank that is a mirror of another one is noticed.
+ */
+
+#include "testlib.i65"
+
+t_name	.asc "ram",0
+
+	.zero
+bank	.dsb 1
+
+	.text
+
+test	.(
+	lda #0
+	sta ptr
+	sta bank
+wbank	lda bank
+	MAPPER_RAMBANK()
+	lda #>RAMWIN
+	sta ptr+1
+wpage	ldy #0
+	lda bank
+	sta (ptr),y
+	iny
+	lda ptr+1
+	sta (ptr),y
+	ldy #$ff		; and the inverted bank at the end of the page
+	lda bank
+	eor #$ff
+	sta (ptr),y
+	inc ptr+1
+	bpl wpage		; until $8000
+	inc bank
+	lda bank
+	cmp #RAMBANKS
+	bne wbank
+
+	lda #0
+	sta bank
+rbank	lda bank
+	MAPPER_RAMBANK()
+	lda #>RAMWIN
+	sta ptr+1
+rpage	ldy #0
+	lda (ptr),y
+	cmp bank
+	bne badbank
+	iny
+	lda (ptr),y
+	cmp ptr+1
+	bne badpage
+	ldy #$ff
+	lda (ptr),y
+	eor #$ff
+	cmp bank
+	bne badend
+	inc ptr+1
+	bpl rpage
+	inc bank
+	lda bank
+	cmp #RAMBANKS
+	bne rbank
+	rts
+
+	; AC = value found, X = bank, Y = page
+badbank	ldx bank
+	ldy ptr+1
+	FAIL(1)
+badpage	ldx bank
+	ldy ptr+1
+	FAIL(2)
+badend	ldx bank
+	ldy ptr+1
+	FAIL(3)
+	.)
+
+#include "testend.i65"

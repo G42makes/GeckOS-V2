@@ -1,0 +1,6 @@
+/* Fills the fixed bank and adds the CPU vectors. Include it last. */
+
+	.dsb reset+$1ffa-*, $ff
+	.word nmi
+	.word reset
+	.word irq

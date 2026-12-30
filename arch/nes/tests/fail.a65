@@ -1,0 +1,12 @@
+/* Fails on purpose, to show that failures are noticed. */
+
+#include "testlib.i65"
+
+t_name	.asc "fail",0
+
+test	lda #$12
+	ldx #$34
+	ldy #$56
+	FAIL($42)
+
+#include "testend.i65"

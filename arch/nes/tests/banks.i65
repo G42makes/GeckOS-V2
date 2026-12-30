@@ -1,0 +1,6 @@
+/* Fixed addresses in the switchable banks, see lib/banks.a65 */
+
+#define	TXT_TITLE	$8000
+#define	TXT_PASS	$8020
+#define	TXT_FAIL	$8030
+#define	BANKTAG		$9fff
