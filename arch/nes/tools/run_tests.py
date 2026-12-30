@@ -26,6 +26,86 @@ class TestFailure(Exception):
     pass
 
 
+# Family BASIC keyboard matrix as documented on nesdev.org, using the key names
+# of the set_keyboard tool: $4017 bits 4-1 of column 0, then of column 1.
+KEY_MATRIX = """
+    rbracket lbracket return f8       stop yen rshift kana
+    semicolon colon at f7             caret minus slash underscore
+    k l o f6                          0 p comma dot
+    j u i f5                          8 9 n m
+    h g y f4                          6 7 v b
+    d r t f3                          4 5 c f
+    a s w f2                          3 e z x
+    ctrl q esc f1                     2 1 grph lshift
+    left right up clrhome             ins del space down
+"""
+
+KEY_CODES = {
+    "rbracket": "]", "lbracket": "[", "return": "\r", "yen": "\\", "semicolon": ";",
+    "colon": ":", "at": "@", "caret": "^", "minus": "-", "slash": "/", "underscore": "_",
+    "comma": ",", "dot": ".", "esc": "\x1b", "space": " ", "del": "\x08",
+    # include/tcdefs.i65
+    "left": "\x80", "right": "\x81", "up": "\x82", "down": "\x83", "clrhome": "\x84", "ins": "\x87",
+    **{c: c for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
+    **{f"f{n}": chr(0xF0 + n) for n in range(1, 9)},
+    "stop": "\x03",
+    "rshift": None, "lshift": None, "ctrl": None, "grph": None, "kana": None,
+}
+
+KEY_COMBINATIONS = [
+    *((("lshift", c), c.upper()) for c in "abcdefghijklmnopqrstuvwxyz"),
+    *((("rshift", key), code) for key, code in zip("123456789", "!\"#$%&'()")),
+    (("lshift", "minus"), "="), (("lshift", "semicolon"), "+"), (("lshift", "colon"), "*"),
+    (("lshift", "comma"), "<"), (("lshift", "dot"), ">"), (("lshift", "slash"), "?"),
+    (("rshift", "at"), "`"), (("rshift", "lbracket"), "{"), (("rshift", "yen"), "|"),
+    (("rshift", "rbracket"), "}"), (("rshift", "caret"), "~"),
+    (("lshift", "return"), "\n"), (("lshift", "clrhome"), "\x85"), (("lshift", "del"), "\x86"),
+    (("ctrl", "d"), "\x04"), (("ctrl", "z"), "\x1a"), (("ctrl", "1"), "1"),
+]
+
+
+def drive_keyboard(emu):
+    """Presses every key and some combinations, and checks what the ROM sees."""
+    matrix = [line.split() for line in KEY_MATRIX.strip().splitlines()]
+    place = {key: (row, 0x80 >> i) for row, keys in enumerate(matrix) for i, key in enumerate(keys)}
+    if len(place) != 72 or set(place) != set(KEY_CODES):
+        raise TestFailure("the key tables of the test do not match")
+
+    singles = [((key,), code) for key, code in KEY_CODES.items() if key != "stop"]
+    count = 0
+    emu.call("advance_frame", frames=10)    # start-up
+    for keys, code in singles + KEY_COMBINATIONS:
+        # modifiers go first, as on a real keyboard
+        for n in range(1, len(keys) + 1):
+            emu.call("set_keyboard", keys=list(keys[:n]))
+            emu.call("advance_frame", frames=3)
+        name = "+".join(keys)
+
+        rows = [0] * len(matrix)
+        for key in keys:
+            rows[place[key][0]] |= place[key][1]
+        seen = read_label(emu, "kbd_rows", len(matrix))
+        if seen != rows:
+            raise TestFailure(f"{name}: matrix is {bytes(seen).hex(chr(32))}, "
+                              f"expected {bytes(rows).hex(chr(32))}")
+
+        if code is not None:
+            count += 1
+        seen_count = read_label(emu, "k_count")[0]
+        seen_code = read_label(emu, "k_code")[0]
+        if seen_count != count & 0xFF or (code is not None and seen_code != ord(code)):
+            raise TestFailure(f"{name}: key {seen_count} with code ${seen_code:02X}, expected key "
+                              f"{count & 0xFF}" + (f" with code ${ord(code):02X}" if code else ""))
+        emu.call("set_keyboard", keys=[])
+        emu.call("advance_frame", frames=2)
+    emu.call("set_keyboard", keys=["stop"], frames=3)
+    return f"{len(singles) + 1} keys and {len(KEY_COMBINATIONS)} combinations"
+
+
+# ROMs that need input while they run
+DRIVERS = {"keyboard": drive_keyboard}
+
+
 def ram_size(rom):
     """PRG RAM size that the NES 2.0 header asks for."""
     with open(rom, "rb") as f:
@@ -61,6 +141,8 @@ def run(emu, rom):
         raise TestFailure(f"emulator has {sizes.get('nesWorkRam', 0)} bytes of PRG RAM, "
                           f"the header asks for {ram_size(rom)}")
 
+    detail = DRIVERS[name](emu) if name in DRIVERS else None
+
     state = emu.call("get_label_address", label="t_state")
     outcome = emu.call("run_until", maxFrames=MAX_FRAMES, timeoutMs=60000, timeout=90, condition={
         "type": "memoryEquals", "memType": state["memoryType"], "address": state["address"],
@@ -84,7 +166,7 @@ def run(emu, rom):
         raise TestFailure(f"unknown state ${result:02X}")
     if name in EXPECT_FAIL:
         raise TestFailure("passed, but has to fail")
-    return f"{outcome['framesAdvanced']} frames"
+    return detail or f"{outcome['framesAdvanced']} frames"
 
 
 def main():

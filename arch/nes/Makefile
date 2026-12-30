@@ -28,7 +28,7 @@ endif
 
 export PATH := $(abspath ../../.tools/xa65/bin):$(PATH)
 
-XA = xa -XMASM -I. -Itests -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\"
+XA = xa -XMASM -I. -Itests -I../../include -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\"
 
 BUILD = build/$(MAPPER)-$(PRGRAM)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)

@@ -1,0 +1,31 @@
+/*
+ * Family BASIC keyboard. tools/run_tests.py presses the keys and compares
+ * kbd_rows, k_code and k_count with what it expects. STOP ends the test.
+ */
+
+#include "testlib.i65"
+
+t_name	.asc "keyboard",0
+
+	.bss
+k_count	.dsb 1			; number of keys returned
+k_code	.dsb 1			; the last one
+
+	.text
+
+test	.(
+	jsr kbd_scan
+	bcs missing
+loop	jsr kbd_getkey
+	bcs loop
+	sta k_code
+	inc k_count
+	cmp #3			; STOP
+	bne loop
+	rts
+
+missing	FAIL(1)
+	.)
+
+#include "keyboard.a65"
+#include "testend.i65"
