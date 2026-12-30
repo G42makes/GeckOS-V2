@@ -136,6 +136,9 @@ lzei      .byt 0
           rts
 pip1      lda lzei
           sta LZEI
+	  lda #0
+	  sta pipepid
+	  jsr CRLFOUT		; show at once that something happens
 
           ldx #STDIN     ; I/O-preset
           stx stdin
@@ -554,8 +557,16 @@ nochild	lda cmd			; the new task had the other streams
 	ldx stdout
 	lda #SC_NUL
 	jsr STRCMD
-nopip2	sec
+nopip2	jsr waitpipe
+	sec
 	rts
+
+waitpipe .(
+	lda pipepid		; it can not write any more, so it ends soon
+	beq none
+	jsr waitpid
+none	rts
+	.)
 
 ;          jsr FORK            ; Task starten
 
@@ -575,6 +586,7 @@ romok
           bne nowait          ; ende kein Nullbyte
 
 	  jsr waitpid
+	  jsr waitpipe
 
 ;          ldx tpenv
 ;          jsr WTERM           ; dann Wait bis Term
@@ -582,6 +594,7 @@ romok
           rts
 nowait    cpx #"|"            ; endezeichen = |
           bne nopipe
+	  sta pipepid
           jmp mpipe            ; dann Pipe
 nopipe    clc
           rts

@@ -1524,6 +1524,7 @@ gr        rts
 	.data
 pidtab	.dsb 10,0
 pidn	.byte 0
+&pipepid .byt 0		; the program that writes to the pipe, 0 = none
 	.text
 
 &initsig .(
@@ -1601,7 +1602,12 @@ l0
 	cmp pidtab
 	beq found
 	pha
-	jsr decpids
+	lda pidtab
+	cmp pipepid
+	bne other
+	lda #0
+	sta pipepid
+other	jsr decpids
 	pla
 	jmp waitpid
 found	jmp decpids

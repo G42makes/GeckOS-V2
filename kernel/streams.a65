@@ -51,6 +51,13 @@
  *   SC_FGPID           set foreground PID from Y if unset or owned by actTask.
  *   SC_GETFGPID        return foreground PID in Y ($ff means unset).
  *   SC_FGSIG           send Y's signal mask to the foreground PID, if set.
+ *   SC_GETB/SC_PUTB    read/write a block (optional, STREAM_BLOCKS). Y is the
+ *                      address of four bytes in the zero page: address and
+ *                      length of the block. Moves as many bytes as possible at
+ *                      once, at least one, and changes address and length to
+ *                      what is left. Without any it returns the errors of
+ *                      GETC/PUTC. Only for systems without memory mapping, or
+ *                      where the kernel sees the memory of the active task.
  *
  * The implementation sets C for any nonzero A returned by STRCMD, including
  * values from SC_NUMBYTES, SC_RWCNT and SC_SSTAT/SC_CSTAT, not just errors.
@@ -449,10 +456,6 @@ a6        cmp #SC_RWCNT
           jmp retx
 
 	  ; -------------
-nofrex    lda #E_NOSTR
-	  bne ret2
-
-	  ; -------------
 estat          
 	  cmp #SC_ESTAT		; get error stat byte in yr
 	  bne sestat
@@ -509,7 +512,15 @@ fgsig     cmp #SC_FGSIG
 	  jmp ret
 
 	  ; -------------
-illcode1  jmp illcode
+illcode1
+#ifdef STREAM_BLOCKS
+	  cmp #SC_GETB
+	  beq getb
+	  cmp #SC_PUTB
+	  beq putb
+#endif
+	  jmp illcode
+
 
 findnew   ldx #0
 lx        lda STRM+S_CNTW,x
@@ -518,12 +529,119 @@ lx        lda STRM+S_CNTW,x
           inx
           cpx #ANZSTRM
           bcc lx
-          bcs nofrex
+	  lda #E_NOSTR
+	  jmp ret
 ly        inc STRM+S_CNTR,x
           inc STRM+S_CNTW,x
 	  lda #<-1
 	  sta STRM+S_FGPID,x
           jmp clrstr      
+
+#ifdef STREAM_BLOCKS
+getb	  .(
+	  ldy STRM+S_IO,x
+	  lda STRM+S_II,x
+	  cmp STRM+S_IO,x
+	  bne data
+	  jmp empty
+data	  bcs range
+	  lda #S_AMAX		; first up to the end of the ring
+range	  jsr block
+	  cpy SAC
+	  beq done
+copy	  lda (SZEI),y
+	  sta (BZEI),y
+	  iny
+	  cpy SAC
+	  bne copy
+done	  tya
+	  and #S_AMASK
+	  sta STRM+S_IO,x
+	  jmp ok
+	  .)
+
+putb	  .(
+	  lda STRM+S_CNTR,x
+	  bne reader
+	  jmp nul
+reader	  ldy STRM+S_II,x
+	  lda STRM+S_IO,x	; one byte stays free before S_IO
+	  beq last
+	  cmp STRM+S_II,x
+	  beq top
+	  bcc top
+	  sbc #1
+	  .byt $2c
+top	  lda #S_AMAX
+	  .byt $2c
+last	  lda #S_AMAX-1
+	  sta SAC
+	  cpy SAC
+	  bne room
+	  jmp full
+room	  jsr block
+	  cpy SAC
+	  beq done
+copy	  lda (BZEI),y
+	  sta (SZEI),y
+	  iny
+	  cpy SAC
+	  bne copy
+done	  tya
+	  and #S_AMASK
+	  sta STRM+S_II,x
+	  jmp ok
+	  .)
+
+/*
+ * The ring can be used from YR up to, not including, AC. Limits that to the length
+ * of the block at SYR, and removes that part from the block.
+ * Returns the end in SAC, and BZEI so that (BZEI),y is the block. Keeps XR and YR.
+ */
+block	  .(
+	  sta SAC
+	  sty BZEI
+	  sec
+	  sbc BZEI
+	  sta BZEI+1		; length of this part
+	  ldy SYR
+	  lda $0003,y
+	  bne long
+	  lda $0002,y
+	  cmp BZEI+1
+	  bcs long
+	  sta BZEI+1
+	  adc BZEI
+	  sta SAC
+long	  lda $0000,y
+	  sec
+	  sbc BZEI
+	  pha
+	  lda $0001,y
+	  sbc #0
+	  pha
+	  lda $0000,y
+	  clc
+	  adc BZEI+1
+	  sta $0000,y
+	  lda $0001,y
+	  adc #0
+	  sta $0001,y
+	  lda $0002,y
+	  sec
+	  sbc BZEI+1
+	  sta $0002,y
+	  lda $0003,y
+	  sbc #0
+	  sta $0003,y
+	  ldy BZEI
+	  pla
+	  sta BZEI+1
+	  pla
+	  sta BZEI
+	  rts
+	  .)
+#endif
           .)
 
 	; set foreground PID from signal handler

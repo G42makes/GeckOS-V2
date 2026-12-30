@@ -108,6 +108,9 @@
  *			in: AC	      - byte to check
  *			out: Z	      - beq is whitespace
  *
+ *	NOBCD	- define this for a CPU without decimal mode, as the 2A03 of the NES.
+ *		The *2bcd routines then calculate without it.
+ *
  * 	strerror - returns a pointer to a readable error message
  *			in: AC	      - error number (E_*)
  *			out: A/Y      - error text
@@ -241,6 +244,32 @@ BCD	.dsb 5
 #endif
 	.text
 
+#ifdef NOBCD
+long2bcd .(
+	lda #0
+	sta BCD+0
+	sta BCD+1
+	sta BCD+2
+	sta BCD+3
+	sta BCD+4
+	lda #32		; The number of source bits
+	sta bcdcnt
+cnvbit	ldx #4
+	jsr bcdadj
+	asl BIN+0
+	rol BIN+1
+	rol BIN+2
+	rol BIN+3
+	rol BCD+0
+	rol BCD+1
+	rol BCD+2
+	rol BCD+3
+	rol BCD+4
+	dec bcdcnt
+	bne cnvbit
+	rts
+	.)
+#else
 long2bcd .(
 	SED		; Switch to decimal mode
 	LDA #0		; Ensure the result is clear
@@ -275,6 +304,7 @@ CNVBIT:	ASL BIN+0	; Shift out one bit
 	CLD		; Back to binary
 	RTS
 	.)
+#endif
 #endif
 
 /***********************************************************/
@@ -336,6 +366,26 @@ BCD	.dsb 3
 #endif
 	.text
 
+#ifdef NOBCD
+word2bcd .(
+	lda #0
+	sta BCD+0
+	sta BCD+1
+	sta BCD+2
+	lda #16		; The number of source bits
+	sta bcdcnt
+cnvbit	ldx #2
+	jsr bcdadj
+	asl BIN+0
+	rol BIN+1
+	rol BCD+0
+	rol BCD+1
+	rol BCD+2
+	dec bcdcnt
+	bne cnvbit
+	rts
+	.)
+#else
 word2bcd .(
 	SED		; Switch to decimal mode
 	LDA #0		; Ensure the result is clear
@@ -360,6 +410,7 @@ CNVBIT:	ASL BIN+0	; Shift out one bit
 	CLD		; Back to binary
 	RTS
 	.)
+#endif
 
 #endif	/* wordbin2bcd */
 
@@ -373,6 +424,27 @@ BCD	.dsb 2
 #endif
 	.text
 
+#ifdef NOBCD
+byte2bcd .(
+	pha
+	lda #0
+	sta BCD
+	sta BCD+1
+	lda #8
+	sta bcdcnt
+cnvbit	ldx #1
+	jsr bcdadj
+	pla
+	asl
+	pha
+	rol BCD
+	rol BCD+1
+	dec bcdcnt
+	bne cnvbit
+	pla
+	rts
+	.)
+#else
 byte2bcd .(
 	sed
 	ldx #0
@@ -393,6 +465,40 @@ cnvbit	asl
 	cld
 	rts
 	.)
+#endif
+#endif
+
+#iflused bcdadj
+#ifdef NOBCD
+	; double the BCD number of XR+1 bytes at BCD, first half: add 3 to
+	; each digit above 4, so that rotating it left gives the right carries
+bcdadj	.(
+loop	lda BCD,x
+	clc
+	adc #$33
+	sta sum
+	and #$88	; digits that keep the 3
+	eor #$88
+	lsr
+	lsr
+	sta sub
+	lsr
+	ora sub		; 3 for each of the others
+	sta sub
+	lda sum
+	sec
+	sbc sub
+	sta BCD,x
+	dex
+	bpl loop
+	rts
+	.bss
+sum	.byt 0
+sub	.byt 0
+&bcdcnt	.byt 0
+	.text
+	.)
+#endif
 #endif
 
 /***********************************************************/

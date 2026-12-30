@@ -30,6 +30,7 @@
 
 
 #define	  LIB6502_SHAREDZERO	/* lib6502 fork sets FORK_SHARED to 0 */
+#define	  LIB_NOFORKCHECK	/* no room for it, see libexec.a65 */
 
 /***************************************************************************
  * 

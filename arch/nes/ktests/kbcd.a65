@@ -1,0 +1,104 @@
+/*
+ * The conversions to BCD of apps/common.a65, which have to work without the
+ * decimal mode of the CPU.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kbcd")
+	PROGRAMS_END
+
+t_name	.asc "kbcd",0
+
+#define	NOBCD
+
+	.data
+num	.dsb 1
+want	.dsb 1
+	.text
+
+test	.(
+	lda #0			; every byte up to 99
+	sta num
+	sta want
+loop	lda num
+	jsr byte2bcd
+	lda BCD
+	cmp want
+	bne bad1
+	lda BCD+1
+	beq count
+bad1	ldx num
+	FAIL(1)
+count	inc want		; count in BCD
+	lda want
+	and #$0f
+	cmp #$0a
+	bne same
+	lda want
+	clc
+	adc #6
+	sta want
+same	inc num
+	lda num
+	cmp #100
+	bne loop
+	lda #255
+	jsr byte2bcd
+	lda BCD
+	cmp #$55
+	bne bad1
+	lda BCD+1
+	cmp #$02
+	bne bad1
+
+	lda #$ff		; 65535
+	sta BIN
+	sta BIN+1
+	jsr word2bcd
+	ldx #2
+word	lda BCD,x
+	cmp max16,x
+	bne bad2
+	dex
+	bpl word
+
+	ldx #3			; 4294967295
+	lda #$ff
+fill	sta BIN,x
+	dex
+	bpl fill
+	jsr long2bcd
+	ldx #4
+long1	lda BCD,x
+	cmp max32,x
+	bne bad3
+	dex
+	bpl long1
+
+	ldx #3			; 987654321
+digits	lda num32,x
+	sta BIN,x
+	dex
+	bpl digits
+	jsr long2bcd
+	ldx #4
+long2	lda BCD,x
+	cmp bcd32,x
+	bne bad3
+	dex
+	bpl long2
+	rts
+
+bad2	FAIL(2)
+bad3	FAIL(3)
+
+max16	.byt $35,$55,$06
+max32	.byt $95,$72,$96,$94,$42
+num32	.byt $b1,$68,$de,$3a
+bcd32	.byt $21,$43,$65,$87,$09
+	.)
+
+#include "apps/common.a65"
+
+#include "ktestend.i65"

@@ -21,7 +21,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `18 of 18 tests ok`. To use GeckOS:
+The last line of the output has to be `20 of 20 tests ok`. To use GeckOS:
 
 ----
 make -C arch/nes run
@@ -98,6 +98,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | kstack | five threads keep 96 bytes each on their stacks while the kernel switches
   between them and sends signals
 | kstream | a task sends 1000 bytes to another one through a stream
+| kblock | the same with blocks of 1 to 80 bytes, `SC_GETB` and `SC_PUTB`
+| kbcd | the decimal numbers of _apps/common.a65_, without the decimal mode of the CPU
 | kmsg | SEND and RECEIVE between two tasks
 | kfork | FORK, FORKT, KILL and TERM, and everything is free again afterwards
 | kbank | the tasks fill all of their RAM with different values at the same addresses,
@@ -277,6 +279,13 @@ To add a mapper, add _mapper/<name>.i65_ with the same MAPPER_* macros as
 _mapper/fme7.i65_, and _mapper/<name>.mk_ with the possible RAM sizes. The
 Makefile then accepts it as `MAPPER=<name>`.
 
+=== Block transfer
+Programs are loaded through a stream of 63 bytes. With `STREAM_BLOCKS` in
+_arch/nes/config.i65_, the kernel has the stream commands `SC_GETB` and `SC_PUTB`, see
+link:kernel/STRCMD.2.adoc[STRCMD(2)]. They move many bytes with one call, which makes
+loading two to three times as fast. The kernel uses the memory of the task directly, so
+this needs a system without an MMU.
+
 == CONSOLE
 The devices `video1` and `video2` are two consoles with 28 rows of 32 characters.
 They use the generic console of GeckOS, _devices/console.a65_, with the control
@@ -378,9 +387,8 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
   killed stays unused until the next reset.
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
 | DIR, TYPE readme | list files on drive `a:`, or print a file
-| ls, cat readme, ps, lsh, color | run the `lib6502` programs from the ROM file system. Note
-  that `ls -l` prints garbled sizes because `apps/common.a65` uses 6502 BCD mode, which
-  the NES 2A03 CPU does not implement.
+| ls, cat readme, ps, lsh, color | run the `lib6502` programs from the ROM file system.
+  `ls -l` also prints the sizes.
 | LOGOFF | start the shell again
 |===
 
@@ -389,6 +397,11 @@ A ` ?` after the command means that it failed, or that there is no such program.
 `|` and 64 KB of RAM, as both programs need a task. `lsh` has no pipes.
 In `lsh`, `exit` ends the shell. `logoff` is not a command there and gives
 `FILE NOT FOUND`.
+
+Loading a program takes just under a second, and `lsh` two seconds. The cursor goes to
+the next line at once. STOP does nothing during that time. Do not KILL a task
+while its program is loaded: the library stays locked, and no other program can be loaded
+until the next reset.
 
 Commands that write to the file system fail, as drive `a:` is read-only.
 
@@ -466,8 +479,14 @@ upstream pull requests:
   nothing if there is no such program, and waited forever if no task was free.
 * `3eecf94` -- `sysapps/mon/shdir.a65`: a space after `|` was taken as an empty program name, so
   `ls | cat` did not work, only `ls |cat`.
-* Not fixed yet: `apps/common.a65` uses 6502 BCD mode (`sed`) in `long2bcd`, which the
-  NES 2A03 CPU does not implement (visible in `ls -l`).
+* `e20807e` -- `apps/common.a65`: the numbers in `ls -l` and others need the decimal mode of
+  the 6502, which the 2A03 of the NES does not have. With `NOBCD` they are calculated
+  without it. _arch/nes/include/lib6502.i65_ defines it for all programs.
+* `fcd371f` -- `lib6502/libexec.a65`: STOP while a program is loaded ended the new task with
+  the lock of the loader set, and the shell waited for it forever.
+* `e86ba95` -- `sysapps/mon`: the output of a program could start in the line of the command. After
+  a pipe, messages of the first program could appear behind the next prompt.
+* Not fixed yet: KILL, while a program is loaded, leaves the lock of the loader set.
 
 == SEE ALSO
 link:build.7.adoc[build(7)],

@@ -61,6 +61,12 @@ Possible commands (as defined in link:../../include/kdefs.i65[kdefs.i65] are:
 		SC_FGSIG	14	Send a signal to the currently attached foreground
 					process
 		SC_GETFGPID	15	Return the foreground PID of a stream in YR (if C=0)
+		SC_GETB		16	Read a block. YR is the zero page address of the address
+					and the length of the block, 2 bytes each. Moves at
+					least one byte, and changes both to what is left.
+					Returns the errors of GETC if there is no data.
+					Optional, returns E_NOTIMP without STREAM_BLOCKS.
+		SC_PUTB		17	Write a block, as SC_GETB with the errors of PUTC
 ----
 
 `SC_RWANZ` is a deprecated synonym for `SC_RWCNT`, retained for compatibility.

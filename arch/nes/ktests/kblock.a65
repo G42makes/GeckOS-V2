@@ -1,0 +1,145 @@
+/*
+ * SC_PUTB and SC_GETB: writes and reads blocks of 1 to 80 bytes. The start in the
+ * ring buffer of the stream is different for each, and the stream holds 63 bytes.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kblock")
+	PROGRAMS_END
+
+t_name	.asc "kblock",0
+
+#define	MAXLEN	80
+#define	HOLDS	63
+
+	.zero
+block	.word 0,0		; address, length
+	.data
+stream	.dsb 1
+len	.dsb 1
+part	.dsb 1			; bytes that fit
+	.bss
+src	.dsb MAXLEN
+dst	.dsb MAXLEN+1
+	.text
+
+test	.(
+	jsr GETSTR
+	bcc gotstr
+	FAIL(1)
+gotstr	stx stream
+	lda #1
+	sta len
+
+loop	ldy #MAXLEN-1
+fill	tya
+	eor len
+	sta src,y
+	lda #$ee
+	sta dst,y
+	dey
+	bpl fill
+	sta dst+MAXLEN
+
+	lda len
+	cmp #HOLDS
+	bcc fits
+	lda #HOLDS
+fits	sta part
+
+	lda #<src
+	ldy #>src
+	ldx len
+	jsr setblock
+put	lda #SC_PUTB
+	jsr command
+	bcs putend
+	lda block+2
+	bne put
+	beq putok
+putend	cmp #E_SFULL
+	bne badput
+putok	lda len			; what is left
+	sec
+	sbc part
+	cmp block+2
+	bne badput
+	lda block+3
+	beq readback
+badput	ldx len
+	FAIL(2)
+readback
+
+	lda #<dst		; ask for more than there is
+	ldy #>dst
+	ldx #MAXLEN
+	jsr setblock
+	inc block+3
+get	lda #SC_GETB
+	jsr command
+	bcc get
+	cmp #E_SEMPTY
+	bne badend
+	lda block		; the address is behind the data
+	sec
+	sbc #<dst
+	cmp part
+	bne badlen
+
+	ldy #0
+check	lda dst,y
+	cpy part
+	bcs behind
+	cmp src,y
+	bne baddata
+	beq next
+behind	cmp #$ee
+	bne baddata
+next	iny
+	cpy #MAXLEN+1
+	bne check
+
+	inc len
+	lda len
+	cmp #MAXLEN+1
+	beq last
+	jmp loop
+
+last	ldx stream		; the errors at the end
+	lda #SC_EOF
+	jsr STRCMD
+	lda #SC_GETB
+	jsr command
+	cmp #E_EOF
+	bne badeof
+	ldx stream
+	lda #SC_NUL
+	jsr STRCMD
+	lda #SC_PUTB
+	jsr command
+	cmp #E_NUL
+	bne badeof
+	rts
+
+badend	ldx len
+	FAIL(3)
+badlen	ldx len
+	FAIL(4)
+baddata	ldx len
+	FAIL(5)
+badeof	FAIL(6)
+	.)
+
+setblock sta block
+	sty block+1
+	stx block+2
+	lda #0
+	sta block+3
+	rts
+
+command	ldx stream
+	ldy #<block
+	jmp STRCMD
+
+#include "ktestend.i65"
