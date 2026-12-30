@@ -8,8 +8,7 @@ test	.(
 	ldy #2
 loop	tya
 	MAPPER_ROMBANK8()
-	tya
-	eor #1
+	lda other,y
 	MAPPER_ROMBANKA()
 	tya
 	MAPPER_ROMBANKC()
@@ -18,13 +17,14 @@ loop	tya
 	bne bad8
 	cpy BANKTAG+$4000
 	bne badc
-	tya
-	eor #1
+	lda other,y
 	cmp BANKTAG+$2000
 	bne bada
 	dey
 	bpl loop
 	rts
+
+other	.byt 1,2,0		; a different bank for $a000
 
 bad8	lda BANKTAG
 	FAIL(1)
