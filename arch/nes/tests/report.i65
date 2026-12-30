@@ -58,14 +58,14 @@ run_test
 	sta PPUCTRL
 	sta PPUMASK
 
-	; palette: white on black
+	; palette: the colors of the console
 	lda #$3f
 	sta PPUADDR
 	ldx #0
 	stx PPUADDR
-pal	lda #$0f
+pal	lda #CON_BGCOL
 	sta PPUDATA
-	lda #$30
+	lda #CON_TXTCOL
 	sta PPUDATA
 	sta PPUDATA
 	sta PPUDATA

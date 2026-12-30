@@ -231,8 +231,38 @@ rows of it into a buffer, and the NMI at the next vertical blank sends them to t
 PPU. The row with the cursor is always one of them, so typed text appears at once.
 A completely new screen takes about ten timer ticks, 0.2 seconds.
 
-The colors and the size are in _arch/nes/config.i65_, the driver is
-_arch/nes/devices/con_nes.a65_.
+The size is in _arch/nes/config.i65_, the driver is _arch/nes/devices/con_nes.a65_.
+
+=== Changing the colors
+The text is amber on black. To change that, edit these lines in
+_arch/nes/config.i65_ and build again. The test ROMs use the same colors.
+
+----
+#define	CON_BGCOL	$0f
+#define	CON_TXTCOL	$27
+----
+
+The values are color numbers of the PPU. These are good for text on black:
+
+[cols="1,3"]
+|===
+| $27 | amber (default)
+| $28 | yellow, a bit olive
+| $37 | pale orange
+| $2a | green
+| $3a | light green
+| $2c | cyan
+| $30 | white
+| $10 | light gray
+|===
+
+Backgrounds are $0f (black) or a dark color such as $01 (blue). Do not use $0d, some
+TVs lose the picture with it. The exact shades depend on the TV, or on the palette of
+the emulator: amber is #EA9E22 in Mesen.
+
+There is one text color for the whole screen. The color codes of
+_include/tcdefs.i65_ have no effect. A program can use reverse text to highlight
+something.
 
 == KEYBOARD
 _arch/nes/keyboard.a65_ reads the Family BASIC keyboard. `kbd_getkey` returns each
