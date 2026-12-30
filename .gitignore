@@ -1,0 +1,6 @@
+# Tools downloaded by arch/nes/tools/setup.sh
+/.tools/
+
+# NES build output
+/arch/nes/build/
+__pycache__/
