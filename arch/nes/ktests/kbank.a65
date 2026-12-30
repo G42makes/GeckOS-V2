@@ -1,0 +1,260 @@
+/*
+ * Every task has a RAM bank of its own. As many tasks as possible fill all of
+ * their RAM at the same time, each with different values at the same addresses,
+ * and check it while the timer switches between them. The banks are free again
+ * after the tasks end.
+ *
+ * With 8K of RAM there is only one bank, which all tasks share.
+ */
+
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kbank")
+	PROGRAMS_END
+
+#include "forklib.i65"
+
+t_name	.asc "kbank",0
+
+	.zero
+ptrs	.dsb 2*MAXNTASKS	; for (ptrs,x), as all tasks share the zero page
+	.data
+ends	.dsb 2*MAXNTASKS	; end of the RAM of each task
+filled	.dsb 1			; tasks that have filled their RAM
+round	.dsb 1
+gate	.dsb 1
+threads	.dsb 1
+short	.dsb 1			; tasks that do not have a complete bank
+	.bss
+shared	.dsb 1
+	.text
+
+test	.(
+#ifndef ENVSHARED
+	lda #0
+	sta round
+rounds	lda #0
+	sta filled
+	sta short
+	ldy #RUNTASKS-1
+fork	tya
+	pha
+	START(worker)
+	pla
+	tay
+	bcs badfork
+	dey
+	bne fork
+	ldx #0
+	jsr check
+	ldy #RUNTASKS-1
+wait	jsr reap
+	cmp #0
+	bne badcode
+	dey
+	bne wait
+	lda short		; only if the bank of the consoles is in use
+#if CONBANK < MAXENVS
+	cmp #1
+#else
+	cmp #0
+#endif
+	bne badsize
+	inc round
+	lda round
+	cmp #2
+	bne rounds
+#endif
+
+	; the threads of a task share its bank, other tasks do not see it
+	lda #$11
+	sta shared
+	lda #<thread
+	ldy #>thread
+	jsr FORKT
+	bcs badfork
+wthread	jsr YIELD
+	lda shared
+	cmp #$11
+	beq wthread
+	cmp #$22
+	bne badthr
+	START(task)
+	bcs badfork
+	jsr reap
+	lda shared
+#ifdef ENVSHARED
+	cmp #$33
+#else
+	cmp #$22
+#endif
+	bne badtask
+	jmp part2
+
+badfork	FAIL(1)
+badcode	FAIL(2)
+badsize	FAIL(3)
+badthr	FAIL(4)
+badtask	FAIL(5)
+
+	; the bank of a task that is killed is free again
+part2	lda #0
+	sta round
+kill	START(forever)
+	bcs badkill
+	lda #0
+	jsr KILL
+	jsr reap
+	inc round
+	lda round
+	cmp #MAXENVS+1
+	bne kill
+
+	; and also if there is a bank for a new task, but no thread
+	lda #0
+	sta gate
+	sta threads
+more	lda #<waiter
+	ldy #>waiter
+	jsr FORKT
+	bcs full
+	inc threads
+	bne more		; always
+full	cmp #E_NOTHREAD
+	bne badfull
+	lda #0
+	sta round
+nothr	START(forever)
+	bcc badfull
+	cmp #E_NOTHREAD
+	bne badfull
+	ldx #SEM_SENDBUF	; still belongs to this task
+	jsr VSEM
+	inc round
+	lda round
+	cmp #MAXENVS+1
+	bne nothr
+	inc gate
+wgate	jsr YIELD
+	lda threads
+	bne wgate
+	START(task)
+	bcs badfull
+	jsr reap
+	rts
+
+badkill	FAIL(6)
+badfull	FAIL(7)
+	.)
+
+#ifndef ENVSHARED
+worker	.(
+	jsr begin
+	jsr GETPID
+	txa			; XR = 2 * number of the task
+	ldx #<-1
+	sec
+div	inx
+	sbc #TASKSTEP/2
+	bcs div
+	jsr check
+	lda #0
+	jmp TERM
+	.)
+
+/*
+ * Fill the RAM of this task, wait for the others, then check it; index in XR. The
+ * kernel also has to keep the pointers for the library of each task and thread.
+ */
+check	.(
+	stx TASKSAVE
+	stx THREADSAVE+1
+	jsr rewind
+fill	jsr value
+	sta (ptrs,x)
+	jsr next
+	bcc fill
+	lda ptrs+1,x
+	cmp #>RAMEND
+	beq whole
+	inc short
+whole	inc filled
+wait	lda filled
+	cmp #RUNTASKS
+	bne wait
+
+	jsr rewind
+loop	jsr value
+	cmp (ptrs,x)
+	bne bad
+	jsr next
+	bcc loop
+	cpx TASKSAVE
+	bne badsave
+	cpx THREADSAVE+1
+	bne badsave
+	rts
+bad	FAIL(8)
+badsave	FAIL(9)
+
+rewind	lda #<RAMWIN
+	sta ptrs,x
+	lda #>RAMWIN
+	sta ptrs+1,x
+	rts
+
+/* different for each address and for each task */
+value	txa
+	asl
+	asl
+	asl
+	eor ptrs,x
+	eor ptrs+1,x
+	rts
+
+/* next address, C=1 at the end of the RAM; keeps XR */
+next	inc ptrs,x
+	clc
+	bne same
+	inc ptrs+1,x
+	txa
+	pha
+	clc
+	jsr SBRK
+	tay
+	pla
+	tax
+	tya
+	sta ends,x
+	lda ptrs+1,x
+	cmp ends,x
+same	rts
+	.)
+#endif
+
+thread	lda #$22
+	sta shared
+	lda #0
+	jmp TERM
+
+task	jsr begin
+	lda #$33
+	sta shared
+	lda #0
+	jmp TERM
+
+forever	.(
+	jsr begin
+loop	jmp loop
+	.)
+
+waiter	.(
+	jsr YIELD
+	lda gate
+	beq waiter
+	dec threads
+	lda #0
+	jmp TERM
+	.)
+
+#include "ktestend.i65"

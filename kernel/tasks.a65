@@ -439,6 +439,8 @@ k1 	  .(
 k2	  txa
 	  cmp threadTab + TH_TASK,y
 	  bne kn
+	  lda threadTab + TH_ST,y	; TS_FREE: ended already, the task ID is old
+	  beq kn
 	  lda #TS_FREE
 	  sta threadTab + TH_ST,y
 	  dec taskTab + TT_NTHREADS,x

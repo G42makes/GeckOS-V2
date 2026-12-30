@@ -17,13 +17,13 @@
 #define	RAMWIN		$6000
 
 /*
- * The consoles need 2K, at the end of the last bank. That is only taken from
- * the programs if there is no other bank.
+ * The consoles need 2K, at the end of the last bank. A task only gets that bank
+ * if there is no other one, and then its RAM ends at VIDPAGE.
  */
 #define	CONBANK		(RAMBANKS-1)
 #define	VIDPAGE		$78
 #if PRGRAM == 8
-#define	RAMEND		$7800		/* end of the RAM for programs */
+#define	RAMEND		$7800		/* end of the RAM in a bank */
 #else
 #define	RAMEND		$8000
 #endif
@@ -62,9 +62,24 @@
 #define	ANZSEM		8		/* semaphores, multiple of 8 */
 #define	SYSSEM		8		/* system semaphores, multiple of 8 */
 #define	MAXDEV		16		/* devices */
-#define	MAXENVS		1		/* environments */
 #define	MAXNTHREADS	5		/* STACKSIZE bytes of stack each */
 #define	MAXNTASKS	5
+/*
+ * An environment is a RAM bank. Each task needs one, so there are fewer tasks
+ * with less than 64K. With 8K, all tasks share the only bank.
+ */
+#if PRGRAM == 8
+#define	ENVSHARED
+#define	MAXENVS		1
+#define	RUNTASKS	MAXNTASKS	/* tasks that can run at once */
+#else
+#if RAMBANKS < MAXNTASKS
+#define	MAXENVS		RAMBANKS
+#else
+#define	MAXENVS		MAXNTASKS
+#endif
+#define	RUNTASKS	MAXENVS
+#endif
 #define	STACKSIZE	40		/* the system stack gets the rest */
 #define	ANZXENV		5		/* redirectable task IDs */
 #define	IRQCNT		3		/* timer ticks per time slice */
