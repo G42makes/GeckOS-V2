@@ -10,7 +10,9 @@
 
 #include MAPPER_FILE
 
+#ifndef	PRGROM
 #define	PRGROM		32		/* PRG ROM in KB */
+#endif
 #define	CHRROM		8		/* CHR ROM in KB */
 
 #define	RAMBANKS	(PRGRAM/8)	/* number of 8K banks at RAMWIN */

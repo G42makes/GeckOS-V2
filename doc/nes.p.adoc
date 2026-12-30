@@ -7,8 +7,8 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a read-only file system in the cartridge ROM (`fsrom`,
-drive `a:`) that holds `readme`, `ls` and `cat`. There are test ROMs that run
-automatically in an emulator.
+drive `a:`) that holds `readme`, `ls`, `cat`, `ps` and `lsh`. There are test ROMs that
+run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -72,6 +72,10 @@ MAPPER=fme7::
 PRGRAM=512::
   Cartridge RAM in KB: 8, 16, 32, 64, 128, 256 or 512. See MEMORY MAP for what it
   means for the tasks.
+GECKOS_PRGROM=64::
+  PRG ROM size of _geckos.nes_ in KB (64, 128, 256 or 512). Banks 3 to the
+  second-to-last bank hold the ROM file system (`fsrom.bin`), giving 32 KB of file
+  storage at 64 KB.
 TESTS="boot ram"::
   Only build and run these tests.
 
@@ -354,8 +358,8 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
   killed stays unused until the next reset.
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
 | DIR, TYPE readme | list files on drive `a:`, or print a file
-| ls, cat readme | run the `lib6502` programs from the ROM file system. Note that
-  `ls -l` prints garbled sizes because `apps/common.a65` uses 6502 BCD mode, which
+| ls, cat readme, ps, lsh | run the `lib6502` programs from the ROM file system. Note
+  that `ls -l` prints garbled sizes because `apps/common.a65` uses 6502 BCD mode, which
   the NES 2A03 CPU does not implement.
 | LOGOFF | start the shell again
 |===

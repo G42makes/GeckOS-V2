@@ -32,7 +32,6 @@
  * If a shell ends it starts again. Otherwise its screen would be of no use, and
  * the system stops when no task is left.
  */
-#undef	TERM
 
 	.zero
 gzero
@@ -41,6 +40,11 @@ gdata
 	.text
 gtext
 
+/* fsrom MUST be in bank 0 ($8000-$9fff) because it switches $a000-$bfff */
+#include "fsrom.a65"
+	.assert * <= $a000, "fsrom must stay in bank 0"
+
+#undef	TERM
 shell1
 #define	MON_SHDEV	0		/* video1 */
 #define	TERM		restart1
@@ -57,8 +61,6 @@ shell2
 	.(
 #include "sysapps/mon/mon.a65"
 	.)
-
-#include "fsrom.a65"
 
 	.word $ffff			; end of the list
 
@@ -90,8 +92,6 @@ disconnect .(
 	lda #SC_EOF
 	jmp STRCMD
 	.)
-
-#include "fsrom_data.i65"
 
 	.zero
 	.assert *-gzero <= $28, "too much zero page used"

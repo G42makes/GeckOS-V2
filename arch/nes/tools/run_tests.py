@@ -230,7 +230,7 @@ def run_geckos(emu, rom):
         rows = output("info")
         if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 8:
             raise TestFailure(f"info prints {rows}")
-        if [row[:9].strip() for row in rows[2::2]] != ["00 shell", "0E shell", "1C fsrom"]:
+        if [row[:9].strip() for row in rows[2::2]] != ["00 fsrom", "0E shell", "1C shell"]:
             raise TestFailure(f"wrong tasks: {rows}")
         if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(3)]:
             raise TestFailure(f"wrong task is active: {rows}")
@@ -239,14 +239,26 @@ def run_geckos(emu, rom):
     fill_stacks(emu)
     if "HELP" not in " ".join(output("help")[1:]).replace(" ", ""):
         raise TestFailure("help prints no list of commands")
-    tasks(0)
+    tasks(1)
     # ROM file system and lib6502 programs
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", frames=120)
+    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", frames=120)
     if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
         raise TestFailure("cat readme did not print the readme")
+    if "fsrom" not in " ".join(output("ps", frames=120)):
+        raise TestFailure("ps did not list fsrom")
+    if ram_size(rom) >= 65536:
+        # lsh spans banks 3 and 4, and runs ps as a child task
+        keyboard.type("lsh\r")
+        console(emu, 240)
+        keyboard.type("ps\r")
+        if "lsh" not in " ".join(console(emu, 240)[0]):
+            raise TestFailure("lsh did not run ps")
+        keyboard.type("exit\r")
+        console(emu, 120)
+        tasks(1)
     streams = output("getstr")
     for command in ["frestr " + streams[-1].split("=")[-1], *FILE_COMMANDS]:
         output(command)
@@ -257,13 +269,13 @@ def run_geckos(emu, rom):
 
     keyboard.press("f8")
     expect(None, *title)
-    tasks(1)
+    tasks(2)
     for _ in range(10):
         output("logoff")
-    tasks(1)
+    tasks(2)
     keyboard.press("f8")
-    tasks(0)
-    return "two shells, fsrom, ls, cat" + free_stacks(emu)
+    tasks(1)
+    return "two shells, fsrom, ls, cat, ps" + (", lsh" if ram_size(rom) >= 65536 else "") + free_stacks(emu)
 
 
 # ROMs that need input while they run
