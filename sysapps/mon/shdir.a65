@@ -445,6 +445,11 @@ norom
 ;.byt 2
           ldy lzei       
           ldx LZEI
+lbns      lda IOBUF,x    ; skip spaces after "|"
+          cmp #" "
+          bne lbn0
+          inx
+          bne lbns
 lbn0      lda #" "       ; diesmal in command-Line
           sta dyr
 lbn1      lda IOBUF,x
@@ -538,6 +543,19 @@ lbeyx
           ldx tplen
 ;.byt 2
 	jsr mon_forkto		; returns OS/A PID in XR
+	bcc romok
+	cpy #0			; YR<>0: there is no new task to wait for,
+	bne nochild		; =0: it could not load the program and ends
+	txa
+	jsr waitpid
+nochild	lda cmd			; the new task had the other streams
+	cmp #"|"
+	bne nopip2
+	ldx stdout
+	lda #SC_NUL
+	jsr STRCMD
+nopip2	sec
+	rts
 
 ;          jsr FORK            ; Task starten
 

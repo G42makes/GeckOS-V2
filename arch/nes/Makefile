@@ -103,7 +103,10 @@ $(BUILD)/romfs/ps: ../../sysapps/ps.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 	(cd ../../apps/lsh && xa -XCA65 -I../../arch/nes/include -I../../include -I../.. -R -LOSA2KERNEL -LLIB6502 lsh.a65 -o $(abspath $@))
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh
+$(BUILD)/romfs/color: romfs/color.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
+	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
+
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)

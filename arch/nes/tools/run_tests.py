@@ -200,6 +200,16 @@ FILE_COMMANDS = ["type x", "del x", "chkdsk", "rename x y", "b x", "copycon x", 
                  "mkdir x", "rmdir x", "x", "x | y", "x > y", "format a:x"]
 
 
+# parameters of the color command, background, text. The last one is the default
+COLORS = [("green", 0x0F, 0x2A), ("BLUE", 0x01, 0x30), ("2c", 0x0F, 0x2C), ("3A 01", 0x01, 0x3A),
+          ("amber", 0x0F, 0x27)]
+
+
+def palette(emu):
+    """The background palette that the console uses."""
+    return emu.call("read_memory", address=0, length=4, type="nesPaletteRam", format="bytes")["bytes"]
+
+
 def run_geckos(emu, rom):
     """Types commands into the shells of geckos.nes."""
     # nothing may depend on RAM that happens to be zero; the first 2K of the
@@ -240,15 +250,32 @@ def run_geckos(emu, rom):
     if "HELP" not in " ".join(output("help")[1:]).replace(" ", ""):
         raise TestFailure("help prints no list of commands")
     tasks(1)
+    expect("foo", "foo ?")
+    # The console sends the line with the cursor. The shell skips the prompt.
+    keyboard.type("bax")
+    keyboard.press("left")
+    expect("r", "bar ?")
+    for _ in range(4):
+        keyboard.press("up")
+    keyboard.type("\r")
+    if (seen := [row for row in console(emu)[0] if row][-3:]) != ["#foo ? ?", "#bar ?", "#"]:
+        raise TestFailure(f"RETURN in an old line prints {seen}")
+    output("dir")       # the cursor goes back to the end of the screen
     # ROM file system and lib6502 programs
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", frames=120)
+    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", frames=120)
     if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
         raise TestFailure("cat readme did not print the readme")
     if "fsrom" not in " ".join(output("ps", frames=120)):
         raise TestFailure("ps did not list fsrom")
+    if ram_size(rom) >= 65536:
+        expect("cat readme | cat", "cat readme | catGeckOS for the",
+               "NES (drive a:)", frames=240)
+    elif ram_size(rom) == 32768:    # no task is left for the second program
+        if not output("ls | cat", frames=240)[0].endswith(" ?"):
+            raise TestFailure("a pipe without a free task shows no error")
     if ram_size(rom) >= 65536:
         # lsh spans banks 3 and 4, and runs ps as a child task
         keyboard.type("lsh\r")
@@ -259,6 +286,15 @@ def run_geckos(emu, rom):
         keyboard.type("exit\r")
         console(emu, 120)
         tasks(1)
+    for parameters, background, text in COLORS:
+        output(f"color {parameters}", frames=120)
+        if (seen := palette(emu)) != [background, text, text, text]:
+            raise TestFailure(f"color {parameters} sets {bytes(seen).hex(' ')}")
+    for parameters in ("", "x", "amber x", "0d", "40", "127", "27 27", "27 0f 1"):
+        if "Usage: color NAME" not in output(f"color {parameters}".strip(), frames=120):
+            raise TestFailure(f"color {parameters} prints no usage")
+        if palette(emu) != [0x0F, 0x27, 0x27, 0x27]:
+            raise TestFailure(f"color {parameters} changes the colors")
     streams = output("getstr")
     for command in ["frestr " + streams[-1].split("=")[-1], *FILE_COMMANDS]:
         output(command)
@@ -275,7 +311,7 @@ def run_geckos(emu, rom):
     tasks(2)
     keyboard.press("f8")
     tasks(1)
-    return "two shells, fsrom, ls, cat, ps" + (", lsh" if ram_size(rom) >= 65536 else "") + free_stacks(emu)
+    return "two shells, fsrom, ls, cat, ps, color" + (", lsh" if ram_size(rom) >= 65536 else "") + free_stacks(emu)
 
 
 # ROMs that need input while they run

@@ -1,0 +1,176 @@
+/*
+ * color - change the colors of the screen, for lib6502
+ *
+ *	color			list the names
+ *	color NAME		use one of them
+ *	color TEXT [BACK]	numbers of PPU colors in hex, on black without BACK
+ *
+ * It only prints TC_PALETTE, see devices/con_nes.a65.
+ */
+
+#include "lib6502.i65"
+#include "tcdefs.i65"
+
+#define	BLACK	$0f
+
+main	.(
+	.zero
+argp	.word 0
+	.data
+txt	.byt 0
+bg	.byt 0
+val	.byt 0
+digit	.byt 0
+	.text
+
+	sta argp
+	sty argp+1
+	ldy #0
+skip	lda (argp),y		; the name of the program
+	beq skipped
+	iny
+	bne skip
+skipped	iny
+	lda (argp),y
+	bne param
+	jmp list
+param	tya			; argp = first parameter
+	clc
+	adc argp
+	sta argp
+	bcc search
+	inc argp+1
+
+search	ldx #0
+entry	ldy #0
+char	lda names,x
+	beq endname
+	lda (argp),y
+	ora #$20		; lower case
+	cmp names,x
+	bne differ
+	inx
+	iny
+	bne char
+endname	lda (argp),y
+	bne differ
+	lda names+1,x
+	sta txt
+	lda names+2,x
+	jmp last
+differ	lda names,x
+	beq nextent
+	inx
+	bne differ
+nextent	inx
+	inx
+	inx
+	lda names,x
+	bne entry
+
+	ldy #0			; not a name
+	jsr gethex
+	bcs usage
+	sta txt
+	iny
+	lda (argp),y
+	bne back
+	dey
+	lda #BLACK
+	bne last
+back	jsr gethex
+	bcs usage
+
+last	sta bg			; YR is the end of the last parameter
+	iny
+	lda (argp),y
+	bne usage
+	lda txt
+	cmp bg
+	beq usage		; nothing could be read
+	lda #TC_PALETTE
+	jsr chrout
+	lda bg
+	jsr chrout
+	lda txt
+	jsr chrout
+	lda #0
+	rts
+
+list	jsr crlfout
+	ldx #0
+name	lda names,x
+	beq nameend
+	jsr chrout
+	inx
+	bne name
+nameend	jsr crlfout
+	inx
+	inx
+	inx
+	lda names,x
+	bne name
+usage	lda #<usagetxt
+	ldy #>usagetxt
+	jsr strout
+	lda #0
+	rts
+
+/* hex number at (argp),y -> AC, YR behind it. C=1 if it is not a color */
+gethex	.(
+	lda #0
+	sta val
+loop	lda (argp),y
+	beq done
+	cmp #"0"
+	bcc bad
+	cmp #"9"+1
+	bcc isdigit
+	ora #$20
+	cmp #"a"
+	bcc bad
+	cmp #"f"+1
+	bcs bad
+	sbc #"a"-11		; C=0
+isdigit	and #$0f
+	sta digit
+	lda val
+	cmp #$10
+	bcs bad
+	asl
+	asl
+	asl
+	asl
+	ora digit
+	sta val
+	iny
+	bne loop
+done	lda val
+	cmp #$0d		; not good for some TVs
+	beq bad
+	cmp #$40
+	rts
+bad	sec
+	rts
+	.)
+
+/* name, text, background. See CONSOLE in doc/nes.p.adoc */
+names	.asc "amber",0,$27,BLACK
+	.asc "yellow",0,$28,BLACK
+	.asc "orange",0,$37,BLACK
+	.asc "green",0,$2a,BLACK
+	.asc "lime",0,$3a,BLACK
+	.asc "cyan",0,$2c,BLACK
+	.asc "white",0,$30,BLACK
+	.asc "gray",0,$10,BLACK
+	.asc "blue",0,$30,$01
+	.byt 0
+
+usagetxt
+	.byt 13,10
+	.asc "Usage: color NAME",13,10
+	.asc "       color TEXT [BACKGROUND]",13,10
+	.asc "TEXT, BACKGROUND: 00-3f, not 0d",13,10,0
+
+#include "apps/common.a65"
+	.)

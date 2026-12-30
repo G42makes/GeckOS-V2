@@ -91,6 +91,12 @@
  *			b5:	blink
  *			b4:	underline
  *			b3:	...
+ *		147		tofgcol - next byte is the foreground colour
+ *		148		topal - next two bytes are the background and the
+ *					text colour of the video hardware. Only if
+ *					CON_PALETTE is defined, calls con_palbg
+ *					and con_paltxt with them in AC, which
+ *					must preserve XR
  *
  * Window management:
  *	The driver manages a single display window. This is defined
@@ -252,6 +258,14 @@ extra	.(	;2
 	dey
 	beq colr
 
+#ifdef CON_PALETTE
+	dey
+	beq palbg
+
+	dey
+	beq paltxt
+#endif
+
 clrctrl	lda #0
 	sta ctrlst,x
 	rts
@@ -275,6 +289,14 @@ setfgcol
         ora tmp             
         sta attrfg          
         jmp clrctrl         
+
+#ifdef CON_PALETTE
+palbg	jsr con_palbg
+	jmp inccst
+
+paltxt	jsr con_paltxt
+	jmp clrctrl
+#endif
 
 crsrcol	clc
 	adc wx
@@ -728,9 +750,19 @@ xaddr     .word tocl-1,nextcol-1,tocu-1,nextrow-1
           .word todell-1, toinsl-1                
           .word toecho-1, tonoecho-1              
           .word tocpos-1, toattr-1, tofgcol-1     
+#ifdef CON_PALETTE
+          .word topal-1
+#endif
 xaddre                                            
 maxcode   =(xaddre-xaddr)/2     ;19               
 
+#ifdef CON_PALETTE
+topal   .(
+        lda #5
+        .byt $2c
+        .)
+        ; fall through
+#endif
 tocpos  .(             
         lda #1         
         .byt $2c       
