@@ -30,7 +30,9 @@
 #define	TRIGBELL
 #define	DO_IRQ
 #define	BELLIRQ		jsr con_update	/* end of the timer routine */
-#define	SWITCHKEY	$ff
+#define	SWITCHKEY	3		/* F8, see kbd_map in keyboard.a65: */
+#define	SWITCHNOSHIFT			/* next screen, with shift line mode,
+					   with control close the screen */
 
 				/* screen in AC -> high byte of its address */
 #define	HI_VID		asl:asl:clc:adc #VIDPAGE
@@ -110,9 +112,30 @@ setact	lda #CON_ROWS
 	sta contodo
 	rts
 
-/* there is no keyboard driver yet */
-getkey	sec
-	rts
+/*
+ * Key for the visible screen, called in each timer tick. Returns C=1 if there
+ * is none, or its code in AC, its index in YR and XR=1 for shift, 2 for control.
+ */
+getkey	.(
+	jsr kbd_getrep
+	bcs end
+	pha
+	ldx #2
+	lda kbd_rows+7		; control is bit 7, left shift bit 0
+	bmi found
+	dex
+	lsr
+	bcs found
+	lda kbd_rows
+	and #%00000010		; right shift
+	bne found
+	dex
+found	pla
+	clc
+end	rts
+	.)
+
+#include "keyboard.a65"
 
 /*************************************************************************/
 

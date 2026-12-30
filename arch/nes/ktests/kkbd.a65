@@ -1,0 +1,109 @@
+/*
+ * Keyboard and switching between the screens. Everything that is received from
+ * a screen is printed there. tools/run_tests.py presses the keys and looks at
+ * the result. STOP ends the test.
+ */
+
+#define	T_CONSOLE
+#include "ktestlib.i65"
+
+	PROGRAM(ktest_main,"kkbd")
+	PROGRAMS_END
+
+#include "tcdefs.i65"
+
+t_name	.asc "kkbd",0
+
+	.data
+in	.dsb 2			; streams of the screens
+out	.dsb 2
+scr	.dsb 1			; screen in use
+	.text
+
+test	.(
+	lda #1
+	sta scr
+open	jsr GETSTR
+	bcs bad
+	txa
+	ldx scr
+	sta in,x
+	tay
+	lda #DC_PS
+	ldx #DC_RX_ON
+	jsr connect
+
+	jsr GETSTR
+	bcs bad
+	txa
+	ldx scr
+	sta out,x
+	tay
+	lda #DC_GS
+	ldx #DC_TX_ON
+	jsr connect
+
+	lda scr			; print the number of the screen
+	clc
+	adc #"1"
+	jsr putc
+	lda #TC_CR		; the cursor is in another row then, so the
+	jsr putc		; test sees whether all rows are updated
+	lda #TC_LF
+	jsr putc
+	lda #":"
+	jsr putc
+	dec scr
+	bpl open
+
+loop	lda #1
+	sta scr
+screen	ldx scr
+	lda in,x
+	tax
+	jsr GETC
+	bcs none
+	cmp #3			; STOP
+	beq stop
+	jsr putc
+	jmp next
+none	cmp #E_SEMPTY
+	bne bad2
+next	dec scr
+	bpl screen
+	jsr YIELD
+	jmp loop
+
+stop	rts
+bad	FAIL(1)
+bad2	FAIL(2)
+
+/* device command AC with stream YR, then command XR */
+connect	.(
+	pha
+	txa
+	tsx
+	pha
+	lda $0101,x
+	ldx scr
+	jsr DEVCMD
+	bcs bad
+	pla
+	ldx scr
+	jsr DEVCMD
+	bcs bad
+	pla
+	rts
+	.)
+
+putc	ldx scr
+	pha
+	lda out,x
+	tax
+	pla
+	jsr PUTC
+	bcs bad3
+	rts
+bad3	FAIL(3)
+	.)
+#include "ktestend.i65"

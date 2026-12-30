@@ -6,9 +6,8 @@ nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, which
-can print to a console, but there is no keyboard device, no lib6502 and no shell
-yet. There is support code for the cartridge mapper and the keyboard, and there are test ROMs
-that run automatically in an emulator.
+can use two consoles with the keyboard, but there is no lib6502 and no shell
+yet. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -21,7 +20,7 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `13 of 13 tests ok`.
+The last line of the output has to be `15 of 15 tests ok`.
 
 == SETUP
 
@@ -79,8 +78,7 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | ram | writes to all pages of all RAM banks, then checks them. The emulator
   is also checked for having exactly the RAM that was configured.
 | irq | the mapper timer interrupts every 20 ms, compared to the video frames
-| keyboard | all 72 keys and combinations with shift and control. Not run by
-  default, see below.
+| keyboard | all 72 keys and combinations with shift and control
 | kboot | the kernel registers a device, starts a program as a task, and calls
   the device from the timer interrupt at the right rate
 | ktask | the timer switches between five tasks that never call the kernel
@@ -93,6 +91,7 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | kcon | text, control codes and reverse text on the console. The screen has to look
   exactly as expected, and the RAM bank of the program must not change.
 | kscroll | three tasks print to the console at the same time, and it scrolls
+| kkbd | typing on both consoles, switching between them and the key repeat
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -119,29 +118,20 @@ the nearest label instead. `halted` means that the kernel stopped with a hardwar
 error, for example because no task is left. The screen is red then, and X is the
 error number, see `HE_*` in _include/kdefs.i65_.
 
-=== The keyboard test
-This test needs an emulator that can press keys of the Family BASIC keyboard.
-The release that _setup.sh_ installs can not do that. The `set_keyboard` tool
-that is missing is in the `nes-keyboard` branch of a fork:
-https://github.com/G42makes/mesen2-mcp/pull/1
-
-To use it:
-
-. Enable the workflows on the Actions page of the fork, and run _Build MCP
-  server_ for the `nes-keyboard` branch.
-. Publish the _mesen2-mcp-win-x64.zip_ that it builds as a release of the fork.
-. Change `MCP_REPO`, `MCP_VERSION` and `MCP_SHA256` in _setup.sh_ to that release
-  and run it.
-. Run `make -C arch/nes test TESTS=keyboard`. If it passes, remove `keyboard`
-  from `EXTRATESTS` in _arch/nes/Makefile_, so that it always runs.
-
+=== Pressing keys
+The emulator has no tool that presses keys of the Family BASIC keyboard. So
+_tools/keyboard.lua_, a script that runs in the emulator, answers in place of the
+keyboard. It takes the pressed keys from the first byte of the sprites 0 to 8, one
+byte for each row of the key matrix in the format of `kbd_rows`. GeckOS uses no
+sprites. For example, H is bit 7 of row 4, so writing $80 to address 16 of
+`nesSpriteRam` holds it down.
 === Adding a test
 Tests of the hardware are in _arch/nes/tests_, tests that run as a program under
 the kernel are in _arch/nes/ktests_. The Makefile finds new files by itself, their
 names have to be unique. _tests/testlib.i65_ and _ktests/ktestlib.i65_ describe
 what a test has to contain, _tests/fail.a65_ is the shortest example. A test that needs
-input also gets a function in `DRIVERS` in _tools/run_tests.py_, and one that prints
-to the console gets a function in `SCREENS` that checks the result.
+input also gets a function in `DRIVERS` in _tools/run_tests.py_. The class `Keyboard` there
+types text and presses keys. A test that prints to the console gets a function in `SCREENS` that checks the result.
 
 == DEBUGGING IN CURSOR
 _.cursor/mcp.json_ adds the emulator to Cursor as the MCP server `mesen-nes`.
@@ -167,8 +157,8 @@ paths.
 | `run_until` | run until a memory location has a value
 | `read_memory` | read memory. `nesMemory` is what the CPU sees,
   `nesInternalRam`, `nesWorkRam` and `nesPrgRom` are the whole chips.
-| `set_keyboard` | press keys of the Family BASIC keyboard, only in the fork (see
-  above)
+| `load_script` | run a Lua script. _arch/nes/tools/keyboard.lua_ presses keys, see
+  below.
 | `take_screenshot` | picture of the screen
 |===
 
@@ -244,8 +234,17 @@ Makefile then accepts it as `MAPPER=<name>`.
 == CONSOLE
 The devices `video1` and `video2` are two consoles with 28 rows of 32 characters.
 They use the generic console of GeckOS, _devices/console.a65_, with the control
-codes in _include/tcdefs.i65_. Only `video1` can be seen, as switching
-between them needs a keyboard.
+codes in _include/tcdefs.i65_. One of them can be seen, and it gets the keys. After
+the start that is `video1`:
+
+[cols="1,3"]
+|===
+| F8 | show the other console
+| shift-F8 | switch between single keys and whole lines. The console prints the typed
+  text itself in line mode, and sends it with RETURN.
+| control-F8 | close the input of the console
+| STOP | send the break signal to the program
+|===
 
 The CPU can only write to the screen of the NES during vertical blank. So the
 console works on a copy in the cartridge RAM. The timer interrupt puts up to four
@@ -287,13 +286,15 @@ _include/tcdefs.i65_ have no effect. A program can use reverse text to highlight
 something.
 
 == KEYBOARD
-_arch/nes/keyboard.a65_ reads the Family BASIC keyboard. `kbd_getkey` returns each
-key press once, using the codes of _include/tcdefs.i65_ for the special keys.
+_arch/nes/keyboard.a65_ reads the Family BASIC keyboard. The console calls it 50 times
+per second. Keys that are held down are repeated after half a second, except the
+function keys and STOP. The key codes are ASCII, using the codes of _include/tcdefs.i65_ for the special keys.
 
 * DEL is backspace, shift-DEL deletes the character under the cursor.
 * The yen key gives a backslash.
 * The characters ` { | } ~ have no keys. They are on shift with @ [ yen ] ^.
-* STOP is 3, F1 to F8 are $f1 to $f8. KANA and GRPH have no function yet.
+* STOP is 3, F1 to F7 are $f1 to $f7. F8 is used by the console, and KANA and GRPH
+  have no function.
 
 The ROM header asks for this keyboard, so emulators connect it by themselves.
 

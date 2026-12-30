@@ -26,8 +26,8 @@ class TestFailure(Exception):
     pass
 
 
-# Family BASIC keyboard matrix as documented on nesdev.org, using the key names
-# of the set_keyboard tool: $4017 bits 4-1 of column 0, then of column 1.
+# Family BASIC keyboard matrix as documented on nesdev.org: $4017 bits 4-1 of
+# column 0, then of column 1.
 KEY_MATRIX = """
     rbracket lbracket return f8       stop yen rshift kana
     semicolon colon at f7             caret minus slash underscore
@@ -64,15 +64,46 @@ KEY_COMBINATIONS = [
 ]
 
 
+class Keyboard:
+    """Presses keys of the emulated keyboard, see keyboard.lua."""
+
+    ROWS = [line.split() for line in KEY_MATRIX.strip().splitlines()]
+    PLACE = {key: (row, 0x80 >> i) for row, keys in enumerate(ROWS) for i, key in enumerate(keys)}
+    # how to type each character
+    TYPE = {code: (key,) for key, code in KEY_CODES.items() if code}
+    TYPE.update({code: keys for keys, code in KEY_COMBINATIONS if keys[0] != "ctrl"})
+
+    def __init__(self, emu):
+        self.emu = emu
+        self.hold()
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "keyboard.lua")) as f:
+            emu.call("load_script", name="keyboard", code=f.read())
+
+    def hold(self, *keys):
+        """Holds these keys and releases all others. Returns the matrix."""
+        rows = [0] * len(self.ROWS)
+        for key in keys:
+            rows[self.PLACE[key][0]] |= self.PLACE[key][1]
+        self.emu.call("write_memory", type="nesSpriteRam", address=0,
+                      data=[byte for row in rows for byte in (row, 0, 0, 0)])
+        return rows
+
+    def press(self, *keys):
+        """Presses keys together for a moment, modifiers first."""
+        for n in (*range(1, len(keys) + 1), 0):
+            self.hold(*keys[:n])
+            self.emu.call("advance_frame", frames=3)
+
+    def type(self, text):
+        for char in text:
+            self.press(*self.TYPE[char])
+
+
 def drive_keyboard(emu):
     """Presses every key and some combinations, and checks what the ROM sees."""
-    matrix = [line.split() for line in KEY_MATRIX.strip().splitlines()]
-    place = {key: (row, 0x80 >> i) for row, keys in enumerate(matrix) for i, key in enumerate(keys)}
-    if len(place) != 72 or set(place) != set(KEY_CODES):
+    keyboard = Keyboard(emu)
+    if len(keyboard.PLACE) != 72 or set(keyboard.PLACE) != set(KEY_CODES):
         raise TestFailure("the key tables of the test do not match")
-
-    if "set_keyboard" not in {tool["name"] for tool in emu.tools()}:
-        raise TestFailure("this emulator has no set_keyboard tool, see doc/nes.p.adoc")
 
     singles = [((key,), code) for key, code in KEY_CODES.items() if key != "stop"]
     count = 0
@@ -80,14 +111,11 @@ def drive_keyboard(emu):
     for keys, code in singles + KEY_COMBINATIONS:
         # modifiers go first, as on a real keyboard
         for n in range(1, len(keys) + 1):
-            emu.call("set_keyboard", keys=list(keys[:n]))
+            rows = keyboard.hold(*keys[:n])
             emu.call("advance_frame", frames=3)
         name = "+".join(keys)
 
-        rows = [0] * len(matrix)
-        for key in keys:
-            rows[place[key][0]] |= place[key][1]
-        seen = read_label(emu, "kbd_rows", len(matrix))
+        seen = read_label(emu, "kbd_rows", len(rows))
         if seen != rows:
             raise TestFailure(f"{name}: matrix is {bytes(seen).hex(chr(32))}, "
                               f"expected {bytes(rows).hex(chr(32))}")
@@ -99,14 +127,50 @@ def drive_keyboard(emu):
         if seen_count != count & 0xFF or (code is not None and seen_code != ord(code)):
             raise TestFailure(f"{name}: key {seen_count} with code ${seen_code:02X}, expected key "
                               f"{count & 0xFF}" + (f" with code ${ord(code):02X}" if code else ""))
-        emu.call("set_keyboard", keys=[])
+        keyboard.hold()
         emu.call("advance_frame", frames=2)
-    emu.call("set_keyboard", keys=["stop"], frames=3)
+    keyboard.press("stop")
     return f"{len(singles) + 1} keys and {len(KEY_COMBINATIONS)} combinations"
 
 
+def drive_kkbd(emu):
+    """Types on both screens of ktests/kkbd.a65, which prints what it receives."""
+    keyboard = Keyboard(emu)
+
+    def expect(number, line):
+        rows, reverse = console(emu)
+        # the cursor blinks behind the text
+        compare(f"screen {number}", rows, [number, line] + [""] * (CON_ROWS - 2))
+        reverse[1].discard(len(line))
+        compare("reverse part", reverse, [set()] * CON_ROWS)
+
+    expect("1", ":")
+    keyboard.type("Hello, World?\x08! (#1)")
+    expect("1", ":Hello, World! (#1)")
+    keyboard.press("f8")
+    expect("2", ":")
+    keyboard.type("two")
+    expect("2", ":two")
+    keyboard.press("f8")
+    expect("1", ":Hello, World! (#1)")
+
+    # 50 ticks per second: one key at once, more after 25 ticks and then every 3
+    keyboard.hold("x")
+    emu.call("advance_frame", frames=20)
+    if (count := console(emu, 0)[0][1].count("x")) != 1:
+        raise TestFailure(f"{count} keys before the key repeat starts, expected 1")
+    emu.call("advance_frame", frames=40)
+    keyboard.hold()
+    if not 7 <= (count := console(emu)[0][1].count("x")) <= 10:
+        raise TestFailure(f"{count} keys after repeating for half a second")
+    keyboard.type(count * "\x08" + "y")
+    expect("1", ":Hello, World! (#1)y")
+    keyboard.press("stop")
+    return "two screens"
+
+
 # ROMs that need input while they run
-DRIVERS = {"keyboard": drive_keyboard}
+DRIVERS = {"keyboard": drive_keyboard, "kkbd": drive_kkbd}
 
 
 def ram_size(rom):
@@ -147,9 +211,10 @@ def stack_use(emu, rom):
 CON_TOP, CON_ROWS, CON_COLS = 1, 28, 32     # config.i65
 
 
-def console(emu):
+def console(emu, frames=60):
     """The rows of the console as text and as a list of reverse columns."""
-    emu.call("advance_frame", frames=60)    # until everything is printed
+    if frames:
+        emu.call("advance_frame", frames=frames)    # until everything is printed
     tiles = emu.call("read_memory", address=0, length=30 * CON_COLS, type="nesNametableRam",
                      format="bytes")["bytes"]
     rows = [tiles[n:n + CON_COLS] for n in range(0, len(tiles), CON_COLS)]
