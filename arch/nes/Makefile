@@ -10,9 +10,13 @@
 
 MAPPER ?= fme7
 PRGRAM ?= 512
-TESTS ?= $(ALLTESTS)
+TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
 ALLTESTS = $(sort $(patsubst tests/%.a65,%,$(wildcard tests/*.a65)))
+# Needs an emulator with the set_keyboard tool, which the release that setup.sh
+# installs does not have. Only run on request: make test TESTS=keyboard
+EXTRATESTS = keyboard
+
 MAPPERS = $(patsubst mapper/%.i65,%,$(wildcard mapper/*.i65))
 
 ifeq ($(filter $(MAPPER),$(MAPPERS)),)

@@ -71,6 +71,9 @@ def drive_keyboard(emu):
     if len(place) != 72 or set(place) != set(KEY_CODES):
         raise TestFailure("the key tables of the test do not match")
 
+    if "set_keyboard" not in {tool["name"] for tool in emu.tools()}:
+        raise TestFailure("this emulator has no set_keyboard tool, see doc/nes.p.adoc")
+
     singles = [((key,), code) for key, code in KEY_CODES.items() if key != "stop"]
     count = 0
     emu.call("advance_frame", frames=10)    # start-up
