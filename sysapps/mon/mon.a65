@@ -33,6 +33,7 @@
 /*   NOPRG          = wird zum laden und testen ohne PRG-Header ass.  */
 /*   SHORTLINE      = if set, 8 bytes per line in hex dump at start   */
 /*   MON_SHORTINFO  = INFO fits into 32 columns                       */
+/*   LIB_SHELLPATH  = programs get the path, see lib6502/lib6502.a65  */
 /*   MON_NOEXEC     = there is no lib6502 to start programs with      */
 /*                                                                    */
 /*nicht erlaubt sind :                                                */

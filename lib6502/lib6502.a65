@@ -27,6 +27,12 @@
  * It takes the preprocessor-define STDIOADDR as the address where
  * the code should end. It sets the define LIB6502 as the start address
  * of the library jump table.
+ *
+ * With LIB_SHELLPATH, the programs that the shell of sysapps/mon starts get its drive and
+ * path. It has to be defined for both of them.
+ *
+ * LIB_PROGDRIVE is a drive number, 0 for a:. If a program is not in the current
+ * directory, it is searched in the top directory of that drive. Not used if undefined.
  */
 
 	.(
