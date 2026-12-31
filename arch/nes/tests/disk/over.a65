@@ -1,0 +1,89 @@
+/*
+ * over NAME TEXT - replace the file NAME on drive b: by TEXT, for the test disk.nes.
+ *
+ * It uses FS_OPEN_OW, which no other program does. Returns the error of the drive.
+ */
+
+#include "lib6502.i65"
+#include "kernel.i65"
+#include "kdefs.i65"
+#include "fdefs.i65"
+
+main	.(
+	.zero
+argp	.word 0
+	.data
+str	.byt 0
+pos	.byt 0
+	.text
+
+	sta argp
+	sty argp+1
+	jsr GETSTR
+	bcs end
+	stx str
+	sec
+	ldx #SEM_SENDBUF
+	jsr PSEM2
+
+	ldy #0
+skip	lda (argp),y		; the name of the program
+	beq name
+	iny
+	bne skip
+name	ldx #FS_OPEN_NAME
+copy	iny
+	lda (argp),y
+	sta PCBUF,x
+	inx
+	cmp #0
+	bne copy
+	iny
+	sty pos
+	lda #1
+	sta PCBUF+FS_OPEN_DRV
+	lda str
+	sta PCBUF+FS_OPEN_STR
+	lda #0
+	sta PCBUF+FS_OPEN_PFAD
+	txa
+	tay
+	lda #FS_OPEN_OW
+	ldx #SEND_FM
+	jsr SEND
+	bcs answer
+	sec
+	jsr RECEIVE
+answer	pha
+	ldx #SEM_SENDBUF
+	jsr VSEM
+	pla
+	cmp #E_OK
+	bne failed
+
+write	ldy pos
+	lda (argp),y
+	beq done
+put	ldx str
+	ldy pos
+	lda (argp),y
+	jsr PUTC
+	bcc next
+	cmp #E_SFULL
+	bne done
+	jsr YIELD
+	jmp put
+next	inc pos
+	bne write
+done	ldx str
+	lda #SC_EOF
+	jsr STRCMD
+	lda #E_OK
+end	rts
+
+failed	pha
+	ldx str
+	jsr FRESTR
+	pla
+	rts
+	.)

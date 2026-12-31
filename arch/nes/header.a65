@@ -4,16 +4,31 @@
 
 #include "config.i65"
 
+/* geckos.nes keeps the files of drive b: */
+#ifdef BATTERY
+#ifndef RAMDISK
+#undef BATTERY
+#endif
+#endif
+
 	*=0
 
 	.byt $4e,$45,$53,$1a		; "NES", EOF
 	.byt PRGROM/16
 	.byt CHRROM/8
+#ifdef BATTERY
+	.byt ((MAPPER_NUMBER & $0f)<<4) | 2	; battery, no trainer
+#else
 	.byt (MAPPER_NUMBER & $0f)<<4	; no battery, no trainer
+#endif
 	.byt (MAPPER_NUMBER & $f0) | $08	; NES 2.0
 	.byt 0				; mapper bits 8-11, submapper
 	.byt 0				; ROM size, high bits
+#ifdef BATTERY
+	.byt PRGRAM_CODE<<4		; PRG RAM with battery
+#else
 	.byt PRGRAM_CODE		; volatile PRG RAM
+#endif
 	.byt 0				; no CHR RAM
 	.byt 0				; NTSC
 	.byt 0

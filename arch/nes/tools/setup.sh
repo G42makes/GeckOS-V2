@@ -68,6 +68,8 @@ if [ "$(cat "$TOOLS/mesen2-mcp/.release" 2>/dev/null || true)" != "$MCP_REPO $MC
 	# A settings.json next to the program selects Mesen's portable mode, which
 	# keeps it out of the settings and saves of a regular Mesen installation.
 	echo '{}' > "$TMP/unpacked/mesen2-mcp/settings.json"
+	# the files on drive b: of GeckOS
+	[ ! -d "$TOOLS/mesen2-mcp/Saves" ] || cp -r "$TOOLS/mesen2-mcp/Saves" "$TMP/unpacked/mesen2-mcp/"
 	[ ! -e "$TOOLS/mesen2-mcp" ] || mv "$TOOLS/mesen2-mcp" "$TMP/old" 2>/dev/null \
 		|| die "could not replace .tools/mesen2-mcp; stop the MCP server in Cursor and retry"
 	mv "$TMP/unpacked/mesen2-mcp" "$TOOLS/mesen2-mcp"

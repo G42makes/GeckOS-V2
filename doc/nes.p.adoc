@@ -6,9 +6,9 @@ nes - describes the GeckOS port to the NES and Famicom
 
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
-two consoles, `lib6502` and a read-only file system in the cartridge ROM (`fsrom`,
-drive `a:`) that holds `readme`, `ls`, `cat`, `ps`, `lsh` and `color`. There are test ROMs that
-run automatically in an emulator.
+two consoles, `lib6502` and a file server with two drives. Drive `a:` is in the cartridge ROM
+and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm` and `mv`. Drive `b:` is in the
+cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -21,13 +21,13 @@ arch/nes/tools/setup.sh
 make -C arch/nes test
 ----
 
-The last line of the output has to be `20 of 20 tests ok`. To use GeckOS:
+The last line of the output has to be `21 of 21 tests ok`. To use GeckOS:
 
 ----
 make -C arch/nes run
 ----
 
-This opens _arch/nes/build/fme7-512/geckos.nes_ in the emulator, see SHELL.
+This opens a copy of _arch/nes/build/fme7-512/geckos.nes_ in the emulator, see SHELL.
 
 == SETUP
 
@@ -61,7 +61,7 @@ Both are pinned to a version and a checksum at the top of _setup.sh_.
 | `make -C arch/nes` | build _geckos.nes_ and the test ROMs
 | `make -C arch/nes run` | open _geckos.nes_ in the emulator
 | `make -C arch/nes test` | build and run them
-| `make -C arch/nes test-all` | run them with 8, 16, 32, 128 and 512 KB of RAM
+| `make -C arch/nes test-all` | run them with 8, 16, 32, 64, 128 and 512 KB of RAM
 | `make -C arch/nes clean` | remove all build output
 |===
 
@@ -112,6 +112,9 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   used by several tasks at the same time
 | geckos | _geckos.nes_ itself: types commands into both shells. Those that need files
   have to fail without leaving anything behind.
+| disk | _geckos.nes_ with more files on `a:`, to test drive `b:`. After each step, the
+  test reads the RAM and compares all files, the directory and the free blocks with what
+  has to be there. It needs 64 KB of RAM.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -177,7 +180,8 @@ paths.
   `get_label_address`, so that the right bank is meant.
 | `run_until` | run until a memory location has a value
 | `read_memory` | read memory. `nesMemory` is what the CPU sees,
-  `nesInternalRam`, `nesWorkRam` and `nesPrgRom` are the whole chips.
+  `nesInternalRam`, `nesWorkRam` and `nesPrgRom` are the whole chips. With drive `b:`,
+  the cartridge RAM of _geckos.nes_ is `nesSaveRam` instead of `nesWorkRam`.
 | `load_script` | run a Lua script. _arch/nes/tools/keyboard.lua_ presses keys, see
   below.
 | `take_screenshot` | picture of the screen
@@ -216,8 +220,8 @@ internal RAM, so it can be used whatever RAM bank is selected:
 | $0180-$01ff | system stack, for the kernel and interrupts
 | $0200-$02ff | PCBUF
 | $0300-$077f | kernel data
-| $0780-$07ff | free, used by the kernel tests. The shells have their data in their RAM
-  banks.
+| $0780-$07bf | buffer of drive `b:`. The kernel tests use $0780-$07ff.
+| $07c0-$07ff | table of `lib6502`. The shells have their data in their RAM banks.
 |===
 
 Each thread has 128 bytes of stack. When the kernel switches to another thread, it saves
@@ -240,8 +244,8 @@ this bank can only use the RAM up to $77ff. SBRK returns the end of the RAM of a
 | 64 KB and more | 5 | 8 KB
 |===
 
-The internal RAM limits the number of tasks to 5, so most of the banks are not used
-yet with 128 KB and more. The zero page and PCBUF are shared by all tasks. Devices must
+The internal RAM limits the number of tasks to 5. The banks that are left are drive `b:`,
+see DRIVE B:. The zero page and PCBUF are shared by all tasks. Devices must
 not have code or data in the RAM bank of a task. The tests `kfork` and `kscroll` need
 three tasks and are left out with 16 KB.
 
@@ -285,6 +289,65 @@ _arch/nes/config.i65_, the kernel has the stream commands `SC_GETB` and `SC_PUTB
 link:kernel/STRCMD.2.adoc[STRCMD(2)]. They move many bytes with one call, which makes
 loading two to three times as fast. The kernel uses the memory of the task directly, so
 this needs a system without an MMU.
+
+== DRIVE B:
+Drive `b:` is in the RAM banks between those of the tasks and that of the consoles. It is
+there with 64 KB of cartridge RAM and more:
+
+[cols="1,1"]
+|===
+| Cartridge RAM | Space for files
+| 512 KB | 456 KB
+| 256 KB | 200 KB
+| 128 KB | 72 KB
+| 64 KB | 8 KB
+|===
+
+`DISKRAM` in _arch/nes/config.i65_ limits the size, to keep RAM for something else. A value
+below 16 leaves the drive out. A drive with another size than before is formatted.
+
+----
+ls > b:list
+cat b:list
+copy readme b:note
+mv b:note b:hello
+rm b:list b:hello
+----
+
+* There are up to 96 files, with names of up to 15 characters. The case makes no
+  difference. There are no subdirectories and no dates.
+* A file uses blocks of 256 bytes.
+* Up to 4 files can be open at once. A file that is being written cannot be read, and an open
+  file cannot be deleted, renamed or replaced.
+* `>` and `copy` fail if the file exists, delete it first. `>>` in `lsh` appends.
+* If the drive gets full, the file keeps what did fit. `cat` prints
+  `STREAM NO LISTENER` then, but COPY of the shell prints nothing. `ls -l b:` shows the sizes.
+* `format b:x` deletes everything, without asking. The name after `b:` is ignored.
+
+=== Keeping the files
+The files survive a reset. A new or replaced file counts from the moment it is closed. If a
+reset comes before that, a new file is gone and one that was to be replaced or appended to
+is as before.
+
+The ROM header asks for a battery. The emulator then saves the RAM in
+_.tools/mesen2-mcp/Saves_, in a file with the name of the ROM. `make run` uses the
+name _geckos-fme7-512_, with the mapper and the RAM size, so each size has files of its own and
+the tests do not touch them. To start with an empty drive, close the emulator and delete
+_geckos-fme7-512.sav_ there.
+
+On real hardware the cartridge needs a battery for all of its RAM. This is not tested.
+
+=== How it works
+The server is the task `fsrom`, with the code for `b:` in _arch/nes/fsram.a65_. The first bank
+has a header, the directory and a table with the next block of each block. The others have
+the data. If the header does not fit, the drive is formatted at the start. Otherwise the
+server checks the lists of blocks, cuts off files where they are broken, and frees
+blocks that belong to no file.
+
+A task sees only one RAM bank, so all data goes through a buffer in the internal RAM.
+`cat` copies about 1 KB per second from `b:` to `b:`.
+
+_arch/nes/tools/ramdisk.py_ can read and check such a drive on the PC, the tests use it.
 
 == CONSOLE
 The devices `video1` and `video2` are two consoles with 28 rows of 32 characters.
@@ -386,8 +449,9 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
 | KILL 0E 0 | end the task 0E with return code 0. The screen of a shell that was
   killed stays unused until the next reset.
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
-| DIR, TYPE readme | list files on drive `a:`, or print a file
-| ls, cat readme, ps, lsh, color | run the `lib6502` programs from the ROM file system.
+| DIR, DIR b:, TYPE readme | list files on a drive, or print a file
+| COPY readme b:x, RENAME b:x b:y, DEL b:y | copy, rename and delete files
+| ls, cat readme, ps, lsh, color, rm b:x, mv b:x b:y | run the `lib6502` programs from the ROM file system.
   `ls -l` also prints the sizes.
 | LOGOFF | start the shell again
 |===
@@ -398,12 +462,16 @@ A ` ?` after the command means that it failed, or that there is no such program.
 In `lsh`, `exit` ends the shell. `logoff` is not a command there and gives
 `FILE NOT FOUND`.
 
+`cd b:` in the start shell only changes the drive for its own commands, such as DIR. Programs
+such as `ls` still use `a:` there. In `lsh` it also is for programs. As these are searched on
+the current drive too, use `a:ls` then.
+
 Loading a program takes just under a second, and `lsh` two seconds. The cursor goes to
 the next line at once. STOP does nothing during that time. Do not KILL a task
 while its program is loaded: the library stays locked, and no other program can be loaded
 until the next reset.
 
-Commands that write to the file system fail, as drive `a:` is read-only.
+Commands that write to drive `a:` fail, as it is read-only.
 
 The console works in line mode. The cursor keys move freely on the screen, and RETURN
 sends the line with the cursor. So an earlier command can be changed and run again.
@@ -486,6 +554,12 @@ upstream pull requests:
   the lock of the loader set, and the shell waited for it forever.
 * `e86ba95` -- `sysapps/mon`: the output of a program could start in the line of the command. After
   a pipe, messages of the first program could appear behind the next prompt.
+* `02c7ee1` -- `apps/lsh/lsh.a65`: `cd`, `set` and `source` skipped the first character of their
+  parameter. `cd b:` did nothing, and `set ab=cd` set `b`.
+* `54347a5` -- `apps/file`: `rm`, `mv`, `mkdir`, `rmdir`, `format` and `chkdsk` ignored all errors.
+  They print them now and return the error code.
+* Not fixed yet: COPY in the shell of `sysapps/mon` prints no error if the disk gets full.
+* Not fixed yet: `cd` in the shell of `sysapps/mon` has no effect on the programs that it starts.
 * Not fixed yet: KILL, while a program is loaded, leaves the lock of the loader set.
 
 == SEE ALSO

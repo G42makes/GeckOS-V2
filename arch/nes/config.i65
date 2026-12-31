@@ -83,6 +83,24 @@
 #define	RUNTASKS	MAXENVS
 #endif
 /*
+ * Drive b: gets the RAM banks between those of the tasks and that of the consoles, but
+ * not more than DISKRAM KB. The first of them is for its directory. See fsram.a65.
+ */
+#define	DISKRAM		512		/* less than 16 is no drive b: */
+#define	DISKFIRST	MAXENVS
+#if RAMBANKS > MAXENVS+2
+#if DISKRAM > 15
+#define	RAMDISK
+#endif
+#endif
+#ifdef RAMDISK
+#if RAMBANKS-1-MAXENVS > DISKRAM/8
+#define	DISKBANKS	(DISKRAM/8)
+#else
+#define	DISKBANKS	(RAMBANKS-1-MAXENVS)
+#endif
+#endif
+/*
  * All threads use the first STACKSIZE bytes of the stack page, the system stack
  * is the rest. The stack of a thread that does not run is saved at the start of
  * the RAM bank of its task. So the RAM for programs starts behind these.

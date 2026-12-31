@@ -8,10 +8,14 @@ is read here is described in tests/testlib.i65.
 """
 
 import argparse
+import glob
 import os
+import shutil
 import sys
 
-from mesen import Mesen, MesenError, winpath
+from mesen import SAVES, Mesen, MesenError, winpath
+from mktestfiles import content
+from ramdisk import DS_NEW, DiskError, RamDisk
 
 T_PASS = 0x80
 T_FAIL = 0x81
@@ -215,7 +219,7 @@ def run_geckos(emu, rom):
     # nothing may depend on RAM that happens to be zero; the first 2K of the
     # RAM banks of the tasks has their stacks and all of their data
     for bank in range(min(3, ram_size(rom) // 8192)):
-        emu.call("write_memory", type="nesWorkRam", address=bank * 8192, data=[0xA5] * 2048)
+        emu.call("write_memory", type=ram_type(rom), address=bank * 8192, data=[0xA5] * 2048)
     keyboard = Keyboard(emu)
     title = ["SHELL V1.3", "(C) 1990-97 BY A.FACHAT"]
 
@@ -268,10 +272,10 @@ def run_geckos(emu, rom):
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", frames=120)
+    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", frames=120)
     # one line for each file, with its size in 10 columns
-    build = os.path.dirname(rom)
-    names = ("ls", "cat", "ps", "lsh", "color")
+    build = os.path.dirname(os.path.dirname(rom))
+    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv")
     sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
              *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
     expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
@@ -279,7 +283,7 @@ def run_geckos(emu, rom):
     # STOP while a program is loaded does nothing
     keyboard.type("ls\r")
     keyboard.press("stop")
-    if (seen := [row for row in console(emu, 180)[0] if row][-8:]) != ["rom", "readme", *names, "#"]:
+    if (seen := [row for row in console(emu, 180)[0] if row][-len(names) - 3:]) != ["rom", "readme", *names, "#"]:
         raise TestFailure(f"STOP while ls is loaded prints {seen}")
     if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
         raise TestFailure("cat readme did not print the readme")
@@ -309,6 +313,10 @@ def run_geckos(emu, rom):
             raise TestFailure(f"color {parameters} prints no usage")
         if palette(emu) != [0x0F, 0x27, 0x27, 0x27]:
             raise TestFailure(f"color {parameters} changes the colors")
+    if ram_size(rom) < 65536:       # there is no drive b:
+        for command in ("dir b:", "ls > b:x", "copy readme b:x", "del b:x"):
+            if not output(command, frames=120)[-1].endswith(" ?"):
+                raise TestFailure(f"{command} works without a drive b:")
     streams = output("getstr")
     for command in ["frestr " + streams[-1].split("=")[-1], *FILE_COMMANDS]:
         output(command)
@@ -328,6 +336,253 @@ def run_geckos(emu, rom):
     return "two shells, fsrom, ls, cat, ps, color" + (", lsh" if ram_size(rom) >= 65536 else "") + free_stacks(emu)
 
 
+class Shell:
+    """Types commands and waits until they are done."""
+
+    def __init__(self, emu):
+        self.emu = emu
+        self.keyboard = Keyboard(emu)
+        self.prompt("the start")
+        self.run("dir b:")      # waits until the drive is ready
+
+    def prompt(self, what, frames=1800):
+        for _ in range(0, frames, 10):
+            rows = [row for row in console(self.emu, 10)[0] if row]
+            if rows and rows[-1] == "#":
+                # the console draws the row with the cursor before the others
+                return [row for row in console(self.emu, 15)[0] if row]
+        raise TestFailure(f"no prompt after {what}, the last rows are {rows[-3:]}")
+
+    def run(self, command, *expected):
+        """The rows from that of the command to the new prompt."""
+        self.keyboard.type(command + "\r")
+        rows = self.prompt(command)
+        start = max((n for n, row in enumerate(rows[:-1]) if row.startswith("#")), default=0)
+        rows = [rows[start][1:], *rows[start + 1:-1]]
+        if expected and rows != [command + expected[0], *expected[1:]]:
+            raise TestFailure(f"{command!r} prints {rows}, expected {expected}")
+        return rows
+
+    def fails(self, command):
+        # commands of the shell print this in the same row, others in a new one
+        if "".join(rows := self.run(command)) != command + " ?":
+            raise TestFailure(f"{command!r} prints {rows}, expected an error")
+
+
+def run_disk(emu, rom):
+    """Uses drive b: and compares its RAM with what has to be there."""
+    size = ram_size(rom)
+    files = {}      # what has to be on the drive
+    small = [0, 1, 63, 64, 255, 256, 257, 512]
+    total = RamDisk(size).blocks
+
+    def blocks():
+        return sum((len(data) + 255) // 256 for data in files.values())
+
+    def disk():
+        data = bytearray()
+        for start in range(0, size, 65536):
+            data += bytes(emu.call("read_memory", type="nesSaveRam", address=start, length=65536,
+                                   format="bytes")["bytes"])
+        return RamDisk(size, data)
+
+    def check(what):
+        # the prompt can come a moment before the last data is written
+        for _ in range(12):
+            if all(state != DS_NEW for _, state, *_ in disk().entries()):
+                break
+            emu.call("advance_frame", frames=5)
+        seen, free = disk().check()
+        if sorted(seen) != sorted(files):
+            raise TestFailure(f"after {what}, the files are {sorted(seen)}, expected {sorted(files)}")
+        for name, data in files.items():
+            if seen[name] != data:
+                raise TestFailure(f"after {what}, {name} with {len(seen[name])} bytes is not "
+                                  f"the expected one with {len(data)}")
+        if free != total - blocks():
+            raise TestFailure(f"after {what}, {free} blocks are free, expected {total - blocks()}")
+
+    def restart(image=None):
+        if image:
+            for start in range(0, len(image.data), 8192):
+                emu.call("write_memory", type="nesSaveRam", address=image.start + start,
+                         data=list(image.data[start:start + 8192]))
+        emu.call("reset")
+        return Shell(emu)
+
+    def lines(*names):
+        return ["disk", *names, f"{(total - blocks()) * 256:9} Bytes free."]
+
+    # An empty drive, whatever was in the RAM. Nothing may depend on zeros
+    for start in range(0, size, 8192):
+        emu.call("write_memory", type="nesSaveRam", address=start, data=[0xA5] * 8192)
+    shell = Shell(emu)
+    check("the start")
+    shell.run("ls b:", "", *lines())
+
+    # Contents
+    for n in small:
+        shell.run(f"copy f{n} b:C{n}", "")
+        files[f"c{n}"] = content(n)
+    check("copy")
+    shell.run("ls -l b:", "", "disk", *(f"{n:9} c{n}" for n in small), lines()[-1])
+    shell.run("ls b:c25?", "", *lines("c255", "c256", "c257"))
+    for n in small:         # reading, also with a program instead of the shell
+        shell.run(f"copy b:c{n} b:d{n}", "")
+        files[f"d{n}"] = content(n)
+        shell.run(f"rm b:c{n}", "")
+        del files[f"c{n}"]
+        shell.run(f"cat b:d{n} > b:e", "")
+        files["e"] = content(n)
+        check(f"copying {n} bytes")
+        shell.run("rm b:e", "")
+        del files["e"]
+    check("rm")
+    if total > 100:
+        shell.run("copy f8193 b:big", "")
+        shell.run("cat b:big > b:big2", "")
+        files["big"] = files["big2"] = content(8193)
+        check("copying 8193 bytes")
+
+    # Names and errors. None of these may change anything
+    shell.fails("copy f1 b:d1")
+    shell.fails("ls > b:d1")
+    for name in ("b:1234567890123456", "b:a?b", "b:a*", "b:a/b", "a:x"):
+        if not shell.run(f"copy f1 {name}")[-1].endswith("?"):
+            raise TestFailure(f"copy to {name} works")
+    shell.fails("type b:none")
+    shell.fails("mkdir b:x")
+    shell.run("rm b:none b:no2", "", "b:none:FILE NOT FOUND", "b:no2:FILE NOT FOUND")
+    shell.run("rm readme", "", "readme:WRITE PROTECTED")
+    shell.run("mv b:d1 b:d63", "", "b:d1:FILE EXISTS")
+    shell.run("mv b:none b:x", "", "b:none:FILE NOT FOUND")
+    shell.run("mv b:d1 a:x", "", "b:d1:ILLEGAL DRIVE NUMBER")
+    check("commands that fail")
+    shell.run("mv b:d1 b:123456789012345", "")
+    files["123456789012345"] = files.pop("d1")
+    shell.run("rename b:d63 b:r63", "")
+    files["r63"] = files.pop("d63")
+    check("mv and rename")
+
+    # Overwrite and append
+    for text in ("short", "x"):
+        shell.run(f"over d512 {text}", "")
+        files["d512"] = text.encode()
+        check("overwriting")
+    shell.run("over new text", "")
+    files["new"] = b"text"
+    shell.keyboard.type("lsh\r")
+    shell.prompt("lsh")
+    for n in (0, 1, 255, 257):
+        for name in ("d0", "d255", "d256", "new2"):
+            shell.keyboard.type(f"cat f{n} >> b:{name}\r")
+            shell.prompt("lsh")
+            files[name] = files.get(name, b"") + content(n)
+        check(f"appending {n} bytes")
+    # b: as the current drive, programs are still on a:
+    for command, line in (("set ab=cd", "#set ab=cd"), ("lsenv", "ab=cd"), ("cd b:", "#cd b:"),
+                          ("pwd", "b:#"), ("a:cat new", "text#"), ("cd a:", "text#cd a:"), ("pwd", "a:#")):
+        shell.keyboard.type(command + "\r")
+        rows = [row for row in console(emu, 240)[0] if row]
+        if line not in (rows[-1], rows[-2]):
+            raise TestFailure(f"{command!r} in lsh prints {rows[-3:]}, expected {line!r}")
+    shell.keyboard.type("\rexit\r")
+    shell.prompt("exit")
+
+    # A reset, and a write that did not end
+    shell = restart()
+    check("a reset")
+    shell.keyboard.type("copycon b:cut\r")
+    console(emu)
+    shell.keyboard.type("lost\r")
+    console(emu)
+    states = {name: state for _, state, name, _, _ in disk().entries()}
+    if states.get("cut") != DS_NEW:
+        raise TestFailure(f"copycon has not made a file: {states}")
+    shell.keyboard.press("f8")
+    other = shell.prompt("F8")
+    for command in ("type b:cut", "del b:cut", "rename b:cut b:x", "copy f1 b:cut", "format b:x"):
+        shell.fails(command)
+    shell = restart()
+    check("a reset while writing")
+
+    # The emulator keeps the RAM in a file
+    emu.call("load_rom", path=winpath(os.path.join(os.path.dirname(rom), "..", "boot.nes")), paused=True)
+    emu.call("load_rom", path=winpath(rom), paused=True)
+    shell = Shell(emu)
+    check("loading the ROM again")
+
+    # Both shells at the same time
+    shell.run("format b:x", "")
+    files.clear()
+    check("format")
+    shell.keyboard.type("copy f3000 b:one\r")
+    shell.keyboard.press("f8")
+    shell.keyboard.type("copy f3000 b:two\r")
+    shell.prompt("copy")
+    shell.keyboard.press("f8")
+    shell.prompt("copy")
+    files["one"] = files["two"] = content(3000)
+    check("copying with both shells")
+
+    # A full disk: the file ends where the last block does
+    image = RamDisk(size)
+    files.clear()
+    files["fill"] = bytes(range(251)) * ((total - 5) * 256 // 251) + b"end"
+    image.add("fill", files["fill"])
+    left = total - blocks()
+    shell = restart(image)
+    check("start with an almost full disk")
+    shell.run("copy f3000 b:full")
+    files["full"] = content(3000)[:left * 256]
+    check("a full disk")
+    shell.run("cat f1 > b:none")
+    files["none"] = b""
+    check("writing to a full disk")
+    shell.run("rm b:fill", "")
+    del files["fill"]
+    shell.run("copy f3000 b:again", "")
+    files["again"] = content(3000)
+    check("rm on a full disk")
+
+    # A full directory
+    image = RamDisk(size)
+    files.clear()
+    for n in range(95):
+        image.add(f"n{n}", b"")
+        files[f"n{n}"] = b""
+    shell = restart(image)
+    shell.run("copy f64 b:last", "")
+    files["last"] = content(64)
+    shell.fails("copy f64 b:more")
+    check("a full directory")
+
+    # Damage: lists that are too short, end in a loop, or share a block; a lost
+    # block; no header
+    image = RamDisk(size)
+    files.clear()
+    data = content(1000)
+    chains = {name: image.add(name, data) for name in ("ok", "short", "loop", "alien", "shared")}
+    image.link(chains["short"][1], None)
+    image.link(chains["loop"][2], chains["loop"][0])
+    image.link(chains["alien"][0], total)
+    image.link(chains["shared"][0], chains["ok"][1])
+    lost = image.add("lost", data, DS_NEW)
+    image.link(lost[0], lost[0])
+    shell = restart(image)
+    files.update({"ok": data, "short": data[:512], "loop": data[:768], "alien": data[:256],
+                  "shared": data[:256]})
+    check("start with a damaged drive")
+    image.data[3] ^= 1
+    restart(image)
+    files.clear()
+    check("start without a header")
+    return f"{total} blocks"
+
+
+# ROMs that are used with the shell
+SHELLS = {"geckos": run_geckos, "disk": run_disk}
+
 # ROMs that need input while they run
 DRIVERS = {"keyboard": drive_keyboard, "kkbd": drive_kkbd}
 
@@ -335,7 +590,14 @@ DRIVERS = {"keyboard": drive_keyboard, "kkbd": drive_kkbd}
 def ram_size(rom):
     """PRG RAM size that the NES 2.0 header asks for."""
     with open(rom, "rb") as f:
-        return 64 << (f.read(16)[10] & 0x0F)
+        code = f.read(16)[10]
+    return 64 << (code & 0x0F or code >> 4)
+
+
+def ram_type(rom):
+    """The name that the emulator has for the PRG RAM."""
+    with open(rom, "rb") as f:
+        return "nesSaveRam" if f.read(16)[6] & 2 else "nesWorkRam"
 
 
 def read_label(emu, name, length=1):
@@ -425,22 +687,29 @@ def screenshot(emu, rom):
 def run(emu, rom):
     """Runs one ROM, returns a description of the result."""
     name = os.path.splitext(os.path.basename(rom))[0]
+    result_rom = rom
+    if name in SHELLS:
+        # Under another name, as the emulator saves the RAM in a file with that name.
+        # Without this file, the test starts with an empty drive b:
+        rom = os.path.join(os.path.dirname(rom), "results", f"test-{name}.nes")
+        shutil.copy(result_rom, rom)
+        remove_saves()
     emu.call("load_rom", path=winpath(rom), paused=True)
-    emu.call("load_labels", path=winpath(os.path.splitext(rom)[0] + ".mlb"), replace=True)
+    emu.call("load_labels", path=winpath(os.path.splitext(result_rom)[0] + ".mlb"), replace=True)
 
     # The emulator has to provide exactly the RAM that was configured, or the
     # result of the RAM test would not mean anything.
     sizes = {t["name"]: t["sizeBytes"] for t in emu.call("list_memory_types")["memoryTypes"]}
-    if sizes.get("nesWorkRam", 0) != ram_size(rom):
-        raise TestFailure(f"emulator has {sizes.get('nesWorkRam', 0)} bytes of PRG RAM, "
+    if sizes.get(ram_type(rom), 0) != ram_size(rom):
+        raise TestFailure(f"emulator has {sizes.get(ram_type(rom), 0)} bytes of PRG RAM, "
                           f"the header asks for {ram_size(rom)}")
 
-    if name == "geckos":        # not a test ROM, it has no status block
+    if name in SHELLS:          # not a test ROM, it has no status block
         try:
-            detail = run_geckos(emu, rom)
-        except TestFailure as e:
-            raise TestFailure(f"{e}, screen: {screenshot(emu, rom)}") from None
-        return f"{detail}, screen: {screenshot(emu, rom)}"
+            detail = SHELLS[name](emu, rom)
+        except (TestFailure, DiskError) as e:
+            raise TestFailure(f"{e}, screen: {screenshot(emu, result_rom)}") from None
+        return f"{detail}, screen: {screenshot(emu, result_rom)}"
 
     detail = DRIVERS[name](emu) if name in DRIVERS else None
 
@@ -478,6 +747,11 @@ def run(emu, rom):
     return detail + stack_use(emu, rom)
 
 
+def remove_saves():
+    for path in glob.glob(os.path.join(SAVES, "test-*")):
+        os.remove(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("roms", nargs="+", metavar="ROM")
@@ -494,6 +768,7 @@ def main():
                     print(f"FAIL  {rom}: {e}", flush=True)
     except MesenError as e:
         sys.exit(f"run_tests: {e}")
+    remove_saves()
     print(f"{len(args.roms) - failed} of {len(args.roms)} tests ok")
     sys.exit(1 if failed else 0)
 

@@ -1207,6 +1207,12 @@ dire
 #endif
 	  rts
 
+#ifdef SHORTLINE
+NAMECOL   =16
+#else
+NAMECOL   =24
+#endif
+
 showloop  .(
 	  lda #0
           sta count
@@ -1266,7 +1272,7 @@ sl2       lda PC_BUF,y
 sl13      lda flag
           and #flag_data
           beq sll
-sl3a      cpy #24+FS_DIR_NAME
+sl3a      cpy #NAMECOL+FS_DIR_NAME
           bcs sl14
           lda #" "
           jsr SEROUT

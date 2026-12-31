@@ -1270,7 +1270,6 @@ bgc_uname .(
 
 	; set environment value
 bic_set	.(
-	inx
 	txa
 	clc
 	adc #<buf+3
@@ -1474,7 +1473,6 @@ pipeinchar
 	.)
 
 bic_cd	.(
-	inx
 	txa
 	clc
 	adc #<buf+3
@@ -1487,7 +1485,6 @@ bic_cd	.(
 	.)
 
 bic_source .(
-	inx
 	txa
 	clc
 	adc #<buf+3

@@ -7,6 +7,7 @@ import subprocess
 import threading
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+SAVES = os.path.join(ROOT, ".tools", "mesen2-mcp", "Saves")
 HOST = os.path.join(ROOT, ".tools", "mesen2-mcp", "MesenMcpHost.exe")
 
 
