@@ -842,17 +842,46 @@ clrstderr .(
           jmp STRCMD
           .)
 
+/*
+ * The file systems copy the file by themselves. The shell is a second reader of the
+ * stream, so that it is still there when the new file is closed, with the error bits.
+ * STOP does not wait for the end, the copy goes on then.
+ */
 &&COPY    .(
           jsr ropenfile
           bcs cpe
+          lda #SC_REG_RD
+          jsr STRCMD
           lda #FS_OPEN_WR
           jsr openf
-          bcc cpe
-          ldx tpstr
-          lda #SC_NUL
-          jsr STRCMD
+          bcc wait
+          jsr release         /* for the new file, which is not there */
+          jsr release
           sec
 cpe       rts
+wait      jsr YIELD
+          jsr SERBRK
+          bcs stop
+          ldx tpstr
+          lda #SC_RWCNT
+          jsr STRCMD
+          cpy #2              /* does the file still read? */
+          bcs wait
+          lda #SC_ESTAT
+          jsr STRCMD
+          tya
+          and #SCE_RERRM+SCE_WERRM
+          pha
+          jsr release
+          pla
+          cmp #1
+          rts
+stop      jsr release
+          clc
+          rts
+release   ldx tpstr
+          lda #SC_NUL
+          jmp STRCMD
           .)
           .)
 

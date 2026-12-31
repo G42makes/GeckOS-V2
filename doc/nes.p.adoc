@@ -320,8 +320,10 @@ rm b:list b:hello
 * Up to 4 files can be open at once. A file that is being written cannot be read, and an open
   file cannot be deleted, renamed or replaced.
 * `>` and `copy` fail if the file exists, delete it first. `>>` in `lsh` appends.
-* If the drive gets full, the file keeps what did fit. `cat` prints
-  `STREAM NO LISTENER` then, but COPY of the shell prints nothing. `ls -l b:` shows the sizes.
+* If the drive gets full, the file keeps what did fit. COPY fails then,
+  and `cat` prints `STREAM NO LISTENER`.
+* COPY waits until the new file is complete. STOP gives the prompt back before that, and the
+  copy goes on.
 * `format b:x` deletes everything, without asking. The name after `b:` is ignored.
 
 === Keeping the files
@@ -558,7 +560,8 @@ upstream pull requests:
   parameter. `cd b:` did nothing, and `set ab=cd` set `b`.
 * `54347a5` -- `apps/file`: `rm`, `mv`, `mkdir`, `rmdir`, `format` and `chkdsk` ignored all errors.
   They print them now and return the error code.
-* Not fixed yet: COPY in the shell of `sysapps/mon` prints no error if the disk gets full.
+* `899a292` -- `sysapps/mon/shdir.a65`: COPY did not wait for the end of the copy, and showed no error
+  if it failed, as with a full disk.
 * Not fixed yet: `cd` in the shell of `sysapps/mon` has no effect on the programs that it starts.
 * Not fixed yet: KILL, while a program is loaded, leaves the lock of the loader set.
 
