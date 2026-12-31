@@ -1,6 +1,6 @@
 /*
  * The programs of geckos.nes: a shell on each of the two screens, and the
- * read-only ROM file system (drive a:).
+ * file systems in ROM and RAM (drives a: and b:).
  *
  * The shell is there twice, as all tasks share the zero page, and each shell
  * needs its own part of it. It fills two ROM banks from $8000 to $bfff; the
@@ -99,7 +99,7 @@ disconnect .(
 #ifdef ENVSHARED
 	.assert *-gdata <= HEAPSTART-(RAMSTART+LIBDATA), "too much RAM used"
 #else
-	.assert *-gdata <= $7800-(RAMSTART+LIBDATA), "too much RAM used"
+	.assert *-gdata <= $7000-(RAMSTART+LIBDATA), "too much RAM used"	/* MARKS in fsram.a65 */
 #endif
 	.text
 	.dsb gtext+$4000-*, $ff

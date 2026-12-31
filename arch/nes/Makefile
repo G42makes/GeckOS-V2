@@ -21,10 +21,14 @@ KTESTS = $(sort $(patsubst ktests/%.a65,%,$(wildcard ktests/*.a65)))
 # these have lib6502 in the ROM
 LIBTESTS = klib
 NOLIBTESTS = $(filter-out $(LIBTESTS),$(KTESTS))
-ALLTESTS = $(HWTESTS) $(KTESTS) geckos
+ALLTESTS = $(HWTESTS) $(KTESTS) geckos disk
 # These need three tasks, but there are only two RAM banks for them
 ifeq ($(PRGRAM),16)
-EXTRATESTS = kfork kscroll geckos
+EXTRATESTS = kfork kscroll geckos disk
+endif
+# There is no drive b: with less than 64K
+ifneq ($(filter 8 32,$(PRGRAM)),)
+EXTRATESTS = disk
 endif
 
 MAPPERS = $(patsubst mapper/%.i65,%,$(wildcard mapper/*.i65))
@@ -61,7 +65,7 @@ $(BUILD)/header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
 	$(XA) -o $@ $<
 
 $(BUILD)/geckos-header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
-	$(XA) -DPRGROM=$(GECKOS_PRGROM) -o $@ $<
+	$(XA) -DPRGROM=$(GECKOS_PRGROM) -DBATTERY -o $@ $<
 
 $(BUILD)/font.chr: font.a65 tools/mkchr.py Makefile | $(BUILD)
 	$(XA) -o $(BUILD)/font.bin $<
@@ -94,6 +98,9 @@ $(BUILD)/romfs: | $(BUILD)
 $(BUILD)/romfs/ls: ../../apps/file/ls.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../apps/file && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 ls.a65 -o $(abspath $@))
 
+$(BUILD)/romfs/rm $(BUILD)/romfs/mv: $(BUILD)/romfs/%: ../../apps/file/%.a65 ../../apps/common.a65 | $(BUILD)/romfs
+	(cd ../../apps/file && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 $*.a65 -o $(abspath $@))
+
 $(BUILD)/romfs/cat: ../../apps/filter/cat.a65 ../../apps/filter/loop.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../apps/filter && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 cat.a65 -o $(abspath $@))
 
@@ -106,10 +113,24 @@ $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/color: romfs/color.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)
+
+# disk.nes is geckos.nes with more files, to test drive b:
+TESTSIZES = 0 1 63 64 255 256 257 512 3000 8193
+TESTFILES = $(TESTSIZES:%=$(BUILD)/testfs/f%)
+
+$(TESTFILES) &: tools/mktestfiles.py Makefile | $(BUILD)
+	mkdir -p $(BUILD)/testfs
+	python3 tools/mktestfiles.py $(BUILD)/testfs $(TESTSIZES)
+
+$(BUILD)/testfs/over: tests/disk/over.a65 $(TESTFILES)
+	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 -LOSA2KERNEL $< -o $@
+
+$(BUILD)/disk-fsrom.bin: $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over tools/mkfsrom.py Makefile | $(BUILD)
+	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over
 
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb $(RAMSTART) -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
@@ -130,9 +151,13 @@ $(HWTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/banks.
 	$(check_size)
 
 $(BUILD)/geckos.nes: $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
-	python3 tools/lab2mlb.py -o $(BUILD)/geckos.mlb 0-2:$(BUILD)/geckos.lab 2:$(BUILD)/librom.lab $$(( $(GECKOS_PRGROM) / 8 - 1 )):$(BUILD)/kernrom.lab
+	python3 tools/lab2mlb.py --header $< -o $(BUILD)/geckos.mlb 0-2:$(BUILD)/geckos.lab 2:$(BUILD)/librom.lab $$(( $(GECKOS_PRGROM) / 8 - 1 )):$(BUILD)/kernrom.lab
 	cat $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 	@test "$$(stat -c %s $@)" = "$$(( 16 + $(GECKOS_PRGROM) * 1024 + 8192 ))" || { echo "$@: wrong size"; rm -f $@; exit 1; }
+
+$(BUILD)/disk.nes: $(BUILD)/geckos.nes $(BUILD)/disk-fsrom.bin
+	cp $(BUILD)/geckos.mlb $(BUILD)/disk.mlb
+	cat $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/disk-fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 
 $(LIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
 	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 2:$(BUILD)/librom.lab 3:$(BUILD)/kernrom.lab
@@ -147,11 +172,18 @@ $(NOLIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.b
 test: all
 	python3 tools/run_tests.py $(ROMS)
 
-run: $(BUILD)/geckos.nes
+# The emulator names the file with the contents of drive b: after the ROM. So it
+# gets a name of its own for each RAM size, and no test changes that file.
+RUNROM = $(BUILD)/geckos-$(MAPPER)-$(PRGRAM).nes
+
+$(RUNROM): $(BUILD)/geckos.nes
+	cp $< $@
+
+run: $(RUNROM)
 	../../.tools/mesen2-mcp/Mesen.exe "$$(wslpath -w $<)"
 
 test-all:
-	set -e; for r in 8 16 32 128 512; do $(MAKE) test PRGRAM=$$r; done
+	set -e; for r in 8 16 32 64 128 512; do $(MAKE) test PRGRAM=$$r; done
 
 clean:
 	rm -rf build

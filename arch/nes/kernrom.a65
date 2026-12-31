@@ -9,7 +9,7 @@
  *	$0200-$02ff	PCBUF
  *	$0300-$04bf	kernel .data
  *	$04c0-$077f	kernel .bss
- *	$0780-$07ff	free, the kernel tests use it
+ *	$0780-$07ff	not used by the kernel: XBUF in fsram.a65, LIBZMEM, kernel tests
  *
  * .data is not initialized, as everywhere in a ROM kernel.
  */

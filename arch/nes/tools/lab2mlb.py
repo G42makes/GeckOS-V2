@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Converts xa label lists (xa -l) to a Mesen label file (.mlb).
 
-usage: lab2mlb.py -o OUT.mlb BANK:FILE.lab [BANK:FILE.lab ...]
+usage: lab2mlb.py [--header HEADER] -o OUT.mlb BANK:FILE.lab [BANK:FILE.lab ...]
 
 xa does not know about banks, so BANK gives the 8K PRG ROM bank that the file
 was assembled for. 0-2 means the three banks from $8000 to $dfff. Labels in the
-RAM window at $6000 are placed in RAM bank 0.
+RAM window at $6000 are placed in RAM bank 0. Mesen has another name for the RAM if
+HEADER, the start of the ROM file, says that it has a battery.
 """
 
 import argparse
@@ -16,11 +17,11 @@ LINE = re.compile(r"^(\S+), 0x([0-9a-f]+), (\d+), 0x([0-9a-f]+)$")
 SEG_ABS = 0     # constants, see SEG_* in xah.h of xa
 
 
-def convert(addr, bank):
+def convert(addr, bank, ram):
     if addr < 0x0800:
         return "NesInternalRam", addr
     if 0x6000 <= addr < 0x8000:
-        return "NesWorkRam", addr - 0x6000
+        return ram, addr - 0x6000
     if addr >= 0x8000:
         if bank == "0-2":
             return "NesPrgRom", addr - 0x8000
@@ -32,7 +33,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("-o", dest="out", required=True)
     parser.add_argument("files", nargs="+", metavar="BANK:FILE")
+    parser.add_argument("--header")
     args = parser.parse_args()
+
+    ram = "NesWorkRam"
+    if args.header:
+        with open(args.header, "rb") as f:
+            if f.read(16)[6] & 2:
+                ram = "NesSaveRam"
 
     labels = {}     # name -> set of (memory type, address)
     entries = []
@@ -47,7 +55,7 @@ def main():
                 addr, block, segment = int(match[2], 16), match[3], int(match[4], 16) & 0x0F
                 if segment == SEG_ABS:
                     continue
-                target = convert(addr, bank)
+                target = convert(addr, bank, ram)
                 if target and (name, block, target) not in entries:
                     entries.append((name, block, target))
                     labels.setdefault(name, set()).add(target)

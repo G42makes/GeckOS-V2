@@ -1,0 +1,1229 @@
+/*
+ * Drive b:, files in the cartridge RAM that no task uses. Part of fsrom.a65, which
+ * has the main loop.
+ *
+ * The drive has the RAM banks from DISKFIRST. The first one is for management:
+ *
+ *	$6000	signature, version and number of banks
+ *	$6400	directory, 96 entries of 32 bytes
+ *	$7000	for each block the number of the next one of the file, low bytes
+ *	$7800	high bytes. NX_END is the last block of a file, NX_FREE a free one
+ *
+ * The others have 32 blocks of 256 bytes each.
+ *
+ * Another bank hides the RAM of this task, with all of .data. So data is copied
+ * through XBUF in the internal RAM, with interrupts disabled as the bank is
+ * mapped behind the back of the kernel. The zero page can always be used.
+ *
+ * A directory entry only gets the length and the first block of a file when the
+ * file is closed. Whatever happens before that, dcheck frees the blocks at the next
+ * start.
+ */
+
+#define	DISKDATA	(DISKFIRST+1)	/* first bank with blocks */
+#define	DISKBLKS	((DISKBANKS-1)*32)
+#define	OWNBANK		0		/* fsrom is the first program, so it has bank 0 */
+
+#define	D_HEAD		RAMWIN
+#define	D_DIR		(RAMWIN+$0400)
+#define	D_NEXTL		(RAMWIN+$1000)
+#define	D_NEXTH		(RAMWIN+$1800)
+#define	NX_END		$fe
+#define	NX_FREE		$ff
+
+/* directory entry */
+#define	DE_STATE	0		/* 0 = free, or DS_* */
+#define	DE_FIRST	1		/* first block, high byte NX_END if empty */
+#define	DE_LEN		3		/* 3 bytes */
+#define	DE_NAME		8		/* 16 bytes, ended with null byte */
+#define	DE_SLEN		32
+#define	DE_ANZ		96
+#define	DS_FILE		1
+#define	DS_NEW		2		/* was never closed */
+
+#define	XBUF		$0780		/* 64 bytes: a directory entry or data */
+#define	XLEN		$07bf		/* the last of them, number of bytes for getdata and putdata */
+#define	XBUFLEN		63		/* also what fits into a stream */
+
+#define	MARKS		$7000		/* in our own bank, for dcheck: one byte per block */
+
+/* state of the open files, in the order that inuse needs */
+#define	BS_FREE		0
+#define	BS_READ		1
+#define	BS_WRITE	2
+#define	BS_DIR		3
+
+	.data
+bslot	.byt 0			; number of the open file
+bstate	.dsb BFILES		; BS_*
+bstr	.dsb BFILES		; stream
+bcurl	.dsb BFILES		; current block
+bcurh	.dsb BFILES
+boff	.dsb BFILES		; position in it. When writing, 0 = needs a new block
+bfirstl	.dsb BFILES		; first block, when writing
+bfirsth	.dsb BFILES
+blen0	.dsb BFILES		; length, when reading that of the rest
+blen1	.dsb BFILES
+blen2	.dsb BFILES
+bentry	.dsb BFILES		; number of the directory entry
+bcmd	.byt 0
+bname	.dsb MAXNAME+1
+bnamex	.byt 0			; end of the name in PCBUF
+bidx	.byt 0			; directory entry that was found, $ff = none
+bfree	.byt 0			; free directory entry, $ff = none
+bmin	.byt 0
+blk	.word 0			; block for setnext
+prev	.word 0
+count	.word 0
+nfree	.word 0			; free blocks
+search	.word 0			; where the search for one starts
+tmp	.byt 0
+	.text
+
+dhead	.asc "GeckOS disk",0
+	.byt 1,DISKBANKS	; version, size
+dheadl	=*-dhead
+
+/*---------------------- access to the banks of the drive ----------------------*/
+
+/* map the RAM bank in AC, changes AC and XR. Only with interrupts disabled */
+mapown	lda #OWNBANK
+mapbank	MAPPER_RAMBANK()
+	rts
+
+/* ep = address of the directory entry AC */
+deaddr	.(
+	pha
+	asl
+	asl
+	asl
+	asl
+	asl
+	sta ep
+	pla
+	lsr
+	lsr
+	lsr
+	clc
+	adc #>D_DIR
+	sta ep+1
+	rts
+	.)
+
+/* copy the directory entry AC to XBUF. Only its state if that is 0, returns Z=1 then */
+getde	jsr deaddr
+getde1	.(
+	php
+	sei
+	lda #DISKFIRST
+	jsr mapbank
+	ldy #DE_STATE
+	lda (ep),y
+	sta XBUF
+	beq done
+	ldy #DE_SLEN-1
+copy	lda (ep),y
+	sta XBUF,y
+	dey
+	bne copy
+done	jsr mapown
+	plp
+	lda XBUF
+	rts
+	.)
+
+/* copy XBUF to the directory entry AC, the state last */
+putde	jsr deaddr
+putde1	.(
+	php
+	sei
+	lda #DISKFIRST
+	jsr mapbank
+	ldy #DE_SLEN-1
+copy	lda XBUF,y
+	sta (ep),y
+	dey
+	bpl copy
+	jsr mapown
+	plp
+	rts
+	.)
+
+/* block XR/AC (low, high) -> next block in XR/AC */
+getnext	.(
+	stx ep
+	clc
+	adc #>D_NEXTL
+	sta ep+1
+	php
+	sei
+	lda #DISKFIRST
+	jsr mapbank
+	ldy #0
+	lda (ep),y
+	pha
+	lda ep+1
+	clc
+	adc #>(D_NEXTH-D_NEXTL)
+	sta ep+1
+	lda (ep),y
+	pha
+	jsr mapown
+	pla
+	tay
+	pla
+	tax
+	plp
+	tya
+	rts
+	.)
+
+/* the next block of blk is XR/AC */
+setnext	.(
+	stx dp
+	sta dp+1
+	lda blk
+	sta ep
+	lda blk+1
+	clc
+	adc #>D_NEXTL
+	sta ep+1
+	php
+	sei
+	lda #DISKFIRST
+	jsr mapbank
+	ldy #0
+	lda dp
+	sta (ep),y
+	lda ep+1
+	clc
+	adc #>(D_NEXTH-D_NEXTL)
+	sta ep+1
+	lda dp+1
+	sta (ep),y
+	jsr mapown
+	plp
+	rts
+	.)
+
+/* bank AC and address dp of the current position of the open file XR */
+blkaddr	.(
+	lda boff,x
+	sta dp
+	lda bcurl,x
+	and #31
+	clc
+	adc #>RAMWIN
+	sta dp+1
+	lda bcurl,x
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta tmp
+	lda bcurh,x
+	asl
+	asl
+	asl
+	ora tmp
+	clc
+	adc #DISKDATA
+	rts
+	.)
+
+/* copy XLEN bytes from blkaddr to XBUF */
+getdata	.(
+	php
+	sei
+	jsr mapbank
+	ldy #0
+copy	lda (dp),y
+	sta XBUF,y
+	iny
+	cpy XLEN
+	bne copy
+	jsr mapown
+	plp
+	rts
+	.)
+
+/* copy XLEN bytes from XBUF to blkaddr */
+putdata	.(
+	php
+	sei
+	jsr mapbank
+	ldy #0
+copy	lda XBUF,y
+	sta (dp),y
+	iny
+	cpy XLEN
+	bne copy
+	jsr mapown
+	plp
+	rts
+	.)
+
+/*---------------------------------- blocks ------------------------------------*/
+
+/* get a free block, C=0 and blk; or C=1 if the disk is full */
+alloc	.(
+	lda nfree
+	ora nfree+1
+	bne page
+	sec
+	rts
+page	lda #0
+	sta ep
+	lda search+1
+	clc
+	adc #>D_NEXTH
+	sta ep+1
+	ldy search
+	php
+	sei
+	lda #DISKFIRST
+	jsr mapbank
+find	lda (ep),y
+	cmp #NX_FREE
+	beq found
+	iny
+	bne find
+	jsr mapown
+	plp
+	lda #0			; go on with the next 256 blocks
+	sta search
+	inc search+1
+	lda search+1
+	cmp #>(DISKBLKS+255)
+	bcc page
+	lda #0
+	sta search+1
+	beq page
+found	lda #NX_END
+	sta (ep),y
+	jsr mapown
+	plp
+	sty search
+	sty blk
+	lda search+1
+	sta blk+1
+	lda nfree
+	bne declo
+	dec nfree+1
+declo	dec nfree
+	clc
+	rts
+	.)
+
+/* free the block XR/AC and all that follow it */
+freeall	.(
+	cmp #NX_END
+	bcs done
+	stx blk
+	sta blk+1
+	jsr getnext
+	pha
+	txa
+	pha
+	jsr freeblk
+	pla
+	tax
+	pla
+	jmp freeall
+done	rts
+	.)
+
+freeblk	.(
+	ldx #0
+	lda #NX_FREE
+	jsr setnext
+	inc nfree
+	bne done
+	inc nfree+1
+done	rts
+	.)
+
+/*------------------------------ start and format ------------------------------*/
+
+/* use what is in the RAM, or format it if that is no disk */
+dmount	.(
+	lda #<D_HEAD
+	sta ep
+	lda #>D_HEAD
+	sta ep+1
+	jsr getde1
+	ldy #dheadl-1
+check	lda XBUF,y
+	cmp dhead,y
+	bne dformat
+	dey
+	bpl check
+	jmp dcheck
+	.)
+
+dformat	.(
+	ldy #DE_SLEN-1
+	lda #0
+clr	sta XBUF,y
+	dey
+	bpl clr
+	jsr puthead		; not valid while this runs
+	lda #DE_ANZ-1
+entry	pha
+	jsr putde
+	pla
+	sec
+	sbc #1
+	bpl entry
+	ldy #dheadl-1
+head	lda dhead,y
+	sta XBUF,y
+	dey
+	bpl head
+	jsr puthead
+	jmp dcheck
+
+puthead	lda #<D_HEAD
+	sta ep
+	lda #>D_HEAD
+	sta ep+1
+	jmp putde1
+	.)
+
+/*
+ * Removes files that were never closed, and frees all blocks that belong to no file.
+ * A file with a broken list of blocks is cut off there.
+ */
+dcheck	.(
+	lda #0
+	sta ep
+	sta nfree
+	sta nfree+1
+	sta search
+	sta search+1
+	tay
+	ldx #>MARKS
+page	stx ep+1
+clr	sta (ep),y
+	iny
+	bne clr
+	inx
+	cpx #>(MARKS+$800)
+	bne page
+
+	sta bidx
+entry	lda bidx
+	jsr getde
+	beq next
+	cmp #DS_FILE
+	beq file
+	lda #0
+	sta XBUF+DE_STATE
+	beq put
+file	jsr chkfile
+put	lda bidx
+	jsr putde
+next	inc bidx
+	lda bidx
+	cmp #DE_ANZ
+	bne entry
+
+	lda #0			; now the blocks without a mark
+	sta blk
+	sta blk+1
+block	jsr mark
+	bne used
+	jsr freeblk
+used	inc blk
+	bne block1
+	inc blk+1
+block1	lda blk
+	cmp #<DISKBLKS
+	lda blk+1
+	sbc #>DISKBLKS
+	bcc block
+rest	lda blk			; up to the end of the page, for alloc
+	beq done
+	ldx #0
+	lda #NX_END
+	jsr setnext
+	inc blk
+	jmp rest
+done	rts
+
+/* AC = mark of blk, and ep its address, YR=0 */
+mark	lda blk
+	sta ep
+	lda blk+1
+	clc
+	adc #>MARKS
+	sta ep+1
+	ldy #0
+	lda (ep),y
+	rts
+
+/* check the blocks of the file in XBUF and mark them */
+chkfile	lda #0
+	sta XBUF+DE_NAME+MAXNAME
+	sta count		; blocks that are ok
+	sta count+1
+	lda #NX_END
+	sta prev+1
+	ldx XBUF+DE_FIRST
+	lda XBUF+DE_FIRST+1
+chkblk	stx blk
+	sta blk+1
+	lda count+1		; is that all? length <= 256*count
+	cmp XBUF+DE_LEN+2
+	bne cmpd
+	lda count
+	cmp XBUF+DE_LEN+1
+	bne cmpd
+	lda XBUF+DE_LEN
+	beq last
+	bne more
+cmpd	bcs last
+more	lda blk
+	cmp #<DISKBLKS
+	lda blk+1
+	sbc #>DISKBLKS
+	bcs broken
+	jsr mark
+	bne broken
+	lda #1
+	sta (ep),y
+	inc count
+	bne cnt1
+	inc count+1
+cnt1	ldx blk
+	stx prev
+	lda blk+1
+	sta prev+1
+	jsr getnext
+	jmp chkblk
+
+broken	lda #0
+	sta XBUF+DE_LEN
+	lda count
+	sta XBUF+DE_LEN+1
+	lda count+1
+	sta XBUF+DE_LEN+2
+last	lda prev+1
+	cmp #NX_END
+	beq empty
+	sta blk+1
+	lda prev
+	sta blk
+	ldx #0
+	lda #NX_END
+	jmp setnext
+empty	sta XBUF+DE_FIRST+1
+	rts
+	.)
+
+/*----------------------------------- names ------------------------------------*/
+
+/*
+ * Copy the name at PCBUF,x to bname. The drive of the second name of FS_RENAME
+ * is still there, as only the first one is checked by the programs.
+ * C=1 and the error in AC if there can be no such name.
+ */
+getbname .(
+	lda PCBUF+1,x
+	cmp #":"
+	bne skip
+	lda PCBUF,x
+	jsr lower
+	cmp #"b"
+	bne drive
+	inx
+	inx
+skip	lda PCBUF,x
+	cmp #"/"
+	bne start
+	inx
+	bne skip
+start	ldy #0
+copy	lda PCBUF,x
+	jsr lower
+	sta bname,y
+	beq end
+	cmp #" "+1
+	bcc illegal
+	cmp #$7f
+	bcs illegal
+	cmp #"*"
+	beq illegal
+	cmp #"?"
+	beq illegal
+	cmp #":"
+	beq illegal
+	cmp #34
+	beq illegal
+	cmp #"/"
+	beq path
+	inx
+	iny
+	cpy #MAXNAME+1
+	bcc copy
+	lda #E_FNAMLEN
+	.byt $2c
+path	lda #E_FNOPATH
+	.byt $2c
+illegal	lda #E_FILLNAM
+	.byt $2c
+drive	lda #E_FNODRV
+	sec
+	rts
+end	cpy #0
+	beq illegal
+	inx
+	stx bnamex
+	clc
+	rts
+	.)
+
+/* search bname. bidx = number, the entry is in XBUF then; bfree = a free entry */
+findb	.(
+	lda #$ff
+	sta bidx
+	sta bfree
+	lda #0
+	sta tmp
+loop	lda tmp
+	jsr getde
+	bne used
+	lda bfree
+	bpl next
+	lda tmp
+	sta bfree
+	bpl next
+used	ldy #0
+cmp1	lda bname,y
+	cmp XBUF+DE_NAME,y
+	bne next
+	iny
+	cmp #0
+	bne cmp1
+	lda tmp
+	sta bidx
+	rts
+next	inc tmp
+	lda tmp
+	cmp #DE_ANZ
+	bne loop
+	rts
+	.)
+
+/*
+ * C=1 and E_FLOCKED if the file bidx is open in the state AC or above, so BS_READ
+ * is for any use and BS_WRITE for writing only
+ */
+inuse	.(
+	sta bmin
+	ldx #BFILES-1
+loop	lda bstate,x
+	cmp #BS_DIR
+	beq next
+	cmp bmin
+	bcc next
+	lda bentry,x
+	cmp bidx
+	beq used
+next	dex
+	bpl loop
+	clc
+	rts
+used	lda #E_FLOCKED
+	sec
+	rts
+	.)
+
+/* get an open file -> XR and bslot, or C=1 and the error in AC */
+bgetslot .(
+	ldx #BFILES-1
+loop	lda bstate,x
+	beq found
+	dex
+	bpl loop
+	lda #E_NOMEM
+	sec
+	rts
+found	stx bslot
+	lda PCBUF+FS_OPEN_STR
+	sta bstr,x
+	lda bidx
+	sta bentry,x
+	clc
+	rts
+	.)
+
+/*--------------------------------- commands -----------------------------------*/
+
+/* command AC for this drive in PCBUF, returns the error in AC */
+bmess	.(
+	sta bcmd
+	jsr bsync
+	lda bcmd
+	cmp #FS_OPEN_DR
+	bne nodir
+	lda #0			; starts with the name of the disk
+	sta bidx
+	jsr bgetslot
+	bcs end
+	lda #BS_DIR
+	sta bstate,x
+	jsr bpatptr
+	jsr savepat1
+	lda #E_OK
+end	rts
+
+nodir	cmp #FS_FORMAT
+	bne noform
+	ldx #BFILES-1
+fopen	lda bstate,x
+	bne locked
+	dex
+	bpl fopen
+	jsr dformat
+	lda #E_OK
+	rts
+locked	lda #E_FLOCKED
+	rts
+
+noform	ldy #ncmds-1
+cmd	cmp cmds,y
+	beq known
+	dey
+	bpl cmd
+	lda #E_NOTIMP
+	rts
+known	ldx #FS_OPEN_NAME
+	jsr getbname
+	bcs end
+	jsr findb
+	lda bcmd
+	cmp #FS_OPEN_WR
+	beq bwr
+	cmp #FS_OPEN_OW
+	beq bow
+	cmp #FS_OPEN_AP
+	beq bow
+	lda bidx		; the others need a file
+	bpl exists
+	lda #E_FNOFIL
+	rts
+exists	lda bcmd
+	cmp #FS_OPEN_RD
+	beq brd
+	jmp change
+
+cmds	.byt FS_OPEN_RD, FS_OPEN_WR, FS_OPEN_OW, FS_OPEN_AP, FS_RENAME, FS_DELETE
+ncmds	=*-cmds
+
+brd	lda XBUF+DE_STATE	; is written for the first time
+	cmp #DS_FILE
+	bne locked
+	lda #BS_WRITE
+	jsr inuse
+	bcs end
+	jsr bgetslot
+	bcs end
+	lda XBUF+DE_FIRST
+	sta bcurl,x
+	lda XBUF+DE_FIRST+1
+	sta bcurh,x
+	jsr setlen
+	lda #0
+	sta boff,x
+	lda #BS_READ
+	sta bstate,x
+	lda #E_OK
+bend	rts
+
+setlen	lda XBUF+DE_LEN
+	sta blen0,x
+	lda XBUF+DE_LEN+1
+	sta blen1,x
+	lda XBUF+DE_LEN+2
+	sta blen2,x
+	rts
+
+bwr	lda bidx
+	bmi new
+	lda #E_FILEXIST
+	rts
+
+bow	lda bidx
+	bmi new
+	lda #BS_READ
+	jsr inuse
+	bcs bend
+	jsr bgetslot
+	bcs bend
+	jsr setempty
+	lda bcmd
+	cmp #FS_OPEN_AP
+	beq append
+write	lda #BS_WRITE
+	sta bstate,x
+	lda #E_OK
+	rts
+
+new	lda bfree		; make a directory entry
+	bpl new1
+	lda #E_FDISKFULL
+	rts
+new1	sta bidx
+	jsr bgetslot
+	bcs bend
+	jsr setempty
+	ldy #DE_SLEN-1
+	lda #0
+clr	sta XBUF,y
+	dey
+	bpl clr
+	ldy #MAXNAME
+name	lda bname,y
+	sta XBUF+DE_NAME,y
+	dey
+	bpl name
+	lda #0
+	sta XBUF+DE_NAME+MAXNAME
+	lda #DS_NEW
+	sta XBUF+DE_STATE
+	lda #NX_END
+	sta XBUF+DE_FIRST+1
+	lda bidx
+	jsr putde
+	ldx bslot
+	jmp write
+
+setempty lda #0
+	sta boff,x
+	sta blen0,x
+	sta blen1,x
+	sta blen2,x
+	lda #NX_END
+	sta bcurh,x
+	sta bfirsth,x
+	rts
+
+append	jsr setlen
+	lda blen0,x
+	sta boff,x		; 0: the last block is full, or there is none
+	lda XBUF+DE_FIRST
+	sta bfirstl,x
+	lda XBUF+DE_FIRST+1
+	sta bfirsth,x
+	ldx XBUF+DE_FIRST	; search the last block
+tail	cmp #NX_END
+	bcs tailend
+	pha
+	txa
+	ldx bslot
+	sta bcurl,x
+	pla
+	sta bcurh,x
+	pha
+	lda bcurl,x
+	tax
+	pla
+	jsr getnext
+	jmp tail
+tailend	ldx bslot
+	jmp write
+
+change	lda #BS_READ
+	jsr inuse
+	bcs cend
+	lda bcmd
+	cmp #FS_DELETE
+	bne rename
+	lda #0
+	sta XBUF+DE_STATE
+	lda bidx
+	jsr putde
+	ldx XBUF+DE_FIRST
+	lda XBUF+DE_FIRST+1
+	jsr freeall
+	lda #E_OK
+cend	rts
+
+rename	lda bidx
+	sta bcmd
+	ldx bnamex
+	jsr getbname
+	bcs cend
+	jsr findb
+	lda bidx
+	bmi rename1
+	lda #E_FILEXIST
+	rts
+rename1	lda bcmd
+	jsr getde
+	ldy #0
+rcopy	lda bname,y
+	sta XBUF+DE_NAME,y
+	beq rput
+	iny
+	bne rcopy
+rput	lda bcmd
+	jsr putde
+	lda #E_OK
+	rts
+	.)
+
+/*
+ * Before each command, continue with all open files. One that its program has
+ * closed is finished then, and can be used by the command.
+ */
+bsync	.(
+	ldx #BFILES-1
+loop	stx bslot
+	lda bstate,x
+	beq next
+	cmp #BS_DIR
+	beq next
+	jsr bpump
+next	ldx bslot
+	dex
+	bpl loop
+	rts
+	.)
+
+/*-------------------------------- open files ----------------------------------*/
+
+/* move data of the open file bslot, AC = bstate */
+bpump	.(
+	cmp #BS_READ
+	beq bread
+	cmp #BS_WRITE
+	bne dir
+	jmp bwrite
+dir	jmp bdir
+	.)
+
+/* XLEN = min(AC, rest of the block); AC=XLEN */
+limit	.(
+	sta XLEN
+	lda #0
+	sec
+	sbc boff,x
+	beq ok			; a complete block is left
+	cmp XLEN
+	bcs ok
+	sta XLEN
+ok	lda XLEN
+	rts
+	.)
+
+/* bptr and blen for XBUF with AC bytes */
+xblock	sta blen
+	lda #0
+	sta blen+1
+	lda #<XBUF
+	sta bptr
+	lda #>XBUF
+	sta bptr+1
+	rts
+
+bread	.(
+	ldx bslot
+	lda blen1,x
+	ora blen2,x
+	bne max
+	lda blen0,x
+	bne rest
+	jmp bclose
+rest	cmp #XBUFLEN
+	bcc len
+max	lda #XBUFLEN
+len	jsr limit
+	sta sent
+	jsr blkaddr
+	jsr getdata
+	lda sent
+	jsr xblock
+	ldx bslot
+	lda bstr,x
+	sta outstr
+	jsr send_block
+	php
+	pha
+	lda sent
+	sec
+	sbc blen
+	beq none
+	sta sent
+	ldx bslot
+	lda blen0,x
+	sec
+	sbc sent
+	sta blen0,x
+	bcs len1
+	lda blen1,x
+	bne len2
+	dec blen2,x
+len2	dec blen1,x
+len1	lda boff,x
+	clc
+	adc sent
+	sta boff,x
+	bne none
+	lda bcurh,x		; next block
+	pha
+	lda bcurl,x
+	tax
+	pla
+	jsr getnext
+	pha
+	txa
+	ldx bslot
+	sta bcurl,x
+	pla
+	sta bcurh,x
+none	pla
+	plp
+	bcs err
+	jmp bread
+err	cmp #E_NUL
+	beq bclose
+	rts			; E_SFULL: the rest later
+	.)
+
+/* the end of reading */
+bclose	ldx bslot
+	lda #BS_FREE
+	sta bstate,x
+	lda bstr,x
+	tax
+	lda #SC_EOF
+	jmp STRCMD
+
+bwrite	.(
+loop	ldx bslot
+	lda bstr,x
+	tax
+	lda #SC_STAT
+	jsr STRCMD
+	cmp #E_SEMPTY
+	bne data
+	rts
+data	cmp #E_EOF
+	bne more
+	jmp bcommit
+more
+	ldx bslot
+	lda boff,x
+	bne room
+	jsr bnewblk
+	bcs full
+room	lda #XBUFLEN
+	jsr limit
+	sta sent
+	jsr xblock
+	lda bstr,x
+	tax
+	ldy #<bptr
+	lda #SC_GETB
+	jsr STRCMD
+	bcs loop
+	lda sent
+	sec
+	sbc blen
+	sta sent
+	sta XLEN
+	ldx bslot
+	jsr blkaddr
+	jsr putdata
+	ldx bslot
+	lda boff,x
+	clc
+	adc sent
+	sta boff,x
+	lda blen0,x
+	clc
+	adc sent
+	sta blen0,x
+	bcc loop
+	inc blen1,x
+	bne loop
+	inc blen2,x
+	jmp loop
+full	ldx bslot		; keep what did fit, the program gets E_NUL
+	lda bstr,x
+	tax
+	ldy #SCE_RERRM
+	lda #SC_SSTAT
+	jsr STRCMD
+	jmp bcommit
+	.)
+
+/* append a block to the open file XR, C=1 if the disk is full. Returns XR=bslot */
+bnewblk	.(
+	jsr alloc
+	bcs end
+	ldx bslot
+	lda blk
+	pha
+	lda blk+1
+	pha
+	lda bcurh,x
+	cmp #NX_END
+	bne link
+	lda blk			; the first one
+	sta bfirstl,x
+	lda blk+1
+	sta bfirsth,x
+	jmp set
+link	sta blk+1
+	lda bcurl,x
+	sta blk
+	pla
+	tay
+	pla
+	pha
+	tax
+	tya
+	pha
+	jsr setnext
+	ldx bslot
+set	pla
+	sta bcurh,x
+	pla
+	sta bcurl,x
+	clc
+end	rts
+	.)
+
+/* the end of writing: the file is valid now, and replaces an old one */
+bcommit	.(
+	ldx bslot
+	lda bstr,x
+	tax
+	lda #SC_NUL
+	jsr STRCMD
+	ldx bslot
+	lda bentry,x
+	jsr getde
+	ldx bslot
+	lda #BS_FREE
+	sta bstate,x
+	lda XBUF+DE_FIRST
+	sta prev
+	lda XBUF+DE_FIRST+1
+	sta prev+1
+	lda bfirstl,x
+	sta XBUF+DE_FIRST
+	lda bfirsth,x
+	sta XBUF+DE_FIRST+1
+	lda blen0,x
+	sta XBUF+DE_LEN
+	lda blen1,x
+	sta XBUF+DE_LEN+1
+	lda blen2,x
+	sta XBUF+DE_LEN+2
+	lda #DS_FILE
+	sta XBUF+DE_STATE
+	lda bentry,x
+	jsr putde
+	lda prev+1
+	cmp #NX_END
+	bcs end			; there were no blocks
+	cmp XBUF+DE_FIRST+1
+	bne old
+	ldx prev
+	cpx XBUF+DE_FIRST
+	beq end			; still the same, something was appended
+old	ldx prev
+	jmp freeall
+end	rts
+	.)
+
+/* send the directory: the name of the disk, the files, and what is free */
+bdir	.(
+	ldx bslot
+	lda bstr,x
+	sta outstr
+	tax
+	lda #SC_STAT
+	jsr STRCMD
+	cmp #E_NUL		; nobody reads it
+	beq bdend
+	ldx outstr
+	lda #SC_NUMBYTES	; only complete entries, dirbuf is for all
+	jsr STRCMD
+	cmp #DIRBUFLEN
+	bcs room
+	rts
+bdend	jmp bclose
+
+room	ldy #DIRBUFLEN-1
+	lda #0
+clr	sta dirbuf,y
+	dey
+	bpl clr
+	ldx bslot
+	lda bentry,x
+	inc bentry,x
+	tay
+	bne nodisk
+	lda #FS_DIR_MOD_NAM
+	sta dirbuf+FS_DIR_MODE
+	ldx #4
+name	lda volume,x
+	sta dirbuf+FS_DIR_NAME,x
+	dex
+	bpl name
+	ldx #FS_DIR_NAME+5
+	jmp send
+
+nodisk	cmp #DE_ANZ+1
+	bcc file
+	bne bdend
+	lda nfree
+	sta dirbuf+FS_DIR_LEN+1
+	lda nfree+1
+	sta dirbuf+FS_DIR_LEN+2
+	lda #FS_DIR_MOD_FRE
+	sta dirbuf+FS_DIR_MODE
+	ldx #FS_DIR_NAME+1
+	jmp send
+
+file	sbc #0			; C=0, so this is -1
+	jsr getde
+	cmp #DS_FILE
+	bne room
+	ldy #2
+len	lda XBUF+DE_LEN,y
+	sta dirbuf+FS_DIR_LEN,y
+	dey
+	bpl len
+	ldx #0
+fname	lda XBUF+DE_NAME,x
+	sta dirbuf+FS_DIR_NAME,x
+	beq fend
+	inx
+	bne fname
+fend	txa
+	clc
+	adc #FS_DIR_NAME+1
+	pha
+	jsr bpatptr
+	jsr match
+	pla
+	tax
+	bcs room
+send	jsr senddir
+	jmp bdir
+
+volume	.asc "disk",0
+	.)
+
+/* dp = pattern of the open file bslot, behind those of the ROM files */
+bpatptr	lda bslot
+	clc
+	adc #MAXFILE
+	jmp patptr1
