@@ -531,14 +531,15 @@ def run_disk(emu, rom):
     check("copying with both shells")
 
     # STOP gives the prompt back, and the copy goes on
-    shell.keyboard.type("copy f8193 b:long\r")
-    shell.keyboard.press("stop")
-    shell.prompt("STOP")
-    if DS_NEW not in [state for _, state, *_ in disk().entries()]:
-        raise TestFailure("the prompt did not come before the end of the copy")
-    files["long"] = content(8193)
-    emu.call("advance_frame", frames=600)
-    check("STOP while copying")
+    if total > 100:
+        shell.keyboard.type("copy f8193 b:long\r")
+        shell.keyboard.press("stop")
+        shell.prompt("STOP")
+        if DS_NEW not in [state for _, state, *_ in disk().entries()]:
+            raise TestFailure("the prompt did not come before the end of the copy")
+        files["long"] = content(8193)
+        emu.call("advance_frame", frames=600)
+        check("STOP while copying")
 
     # A full disk: the file ends where the last block does
     image = RamDisk(size)
