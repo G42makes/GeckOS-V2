@@ -445,6 +445,8 @@ def run_disk(emu, rom):
         check("copying 8193 bytes")
 
     # Names and errors. None of these may change anything
+    streams = shell.run("getstr")[-1]
+    shell.run("frestr " + streams.split("=")[-1])
     shell.fails("copy f1 b:d1")
     shell.fails("ls > b:d1")
     for name in ("b:1234567890123456", "b:a?b", "b:a*", "b:a/b", "a:x"):
@@ -458,6 +460,9 @@ def run_disk(emu, rom):
     shell.run("mv b:none b:x", "", "b:none:FILE NOT FOUND")
     shell.run("mv b:d1 a:x", "", "b:d1:ILLEGAL DRIVE NUMBER")
     check("commands that fail")
+    if (seen := shell.run("getstr")[-1]) != streams:
+        raise TestFailure(f"streams are not free again: {seen}, before {streams}")
+    shell.run("frestr " + streams.split("=")[-1])
     shell.run("mv b:d1 b:123456789012345", "")
     files["123456789012345"] = files.pop("d1")
     shell.run("rename b:d63 b:r63", "")
@@ -525,6 +530,16 @@ def run_disk(emu, rom):
     files["one"] = files["two"] = content(3000)
     check("copying with both shells")
 
+    # STOP gives the prompt back, and the copy goes on
+    shell.keyboard.type("copy f8193 b:long\r")
+    shell.keyboard.press("stop")
+    shell.prompt("STOP")
+    if DS_NEW not in [state for _, state, *_ in disk().entries()]:
+        raise TestFailure("the prompt did not come before the end of the copy")
+    files["long"] = content(8193)
+    emu.call("advance_frame", frames=600)
+    check("STOP while copying")
+
     # A full disk: the file ends where the last block does
     image = RamDisk(size)
     files.clear()
@@ -533,7 +548,7 @@ def run_disk(emu, rom):
     left = total - blocks()
     shell = restart(image)
     check("start with an almost full disk")
-    shell.run("copy f3000 b:full")
+    shell.fails("copy f3000 b:full")
     files["full"] = content(3000)[:left * 256]
     check("a full disk")
     shell.run("cat f1 > b:none")
