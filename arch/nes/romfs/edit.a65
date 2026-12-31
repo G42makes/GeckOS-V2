@@ -1,0 +1,1797 @@
+/*
+ * edit - text editor for the whole screen, for lib6502
+ *
+ *	edit [NAME]
+ *
+ * The keys are in keytab and helptxt below, and in doc/nes.p.adoc.
+ *
+ * The text is in one block of memory, from text to tend, with LF as the end of
+ * a line. There is always another LF at tend and one before text, so searching
+ * the end or the start of a line needs no other check. The line that was cut
+ * last is at the end of the block, from cutp to bend.
+ *
+ * Long lines go on in the next row. A line has a row for each COLS characters,
+ * and one for what is left, even if that is nothing.
+ *
+ * To print only what has changed, rsl/rsh has the address of the text in each
+ * row of the screen, and of the row below. Changing the text changes these too,
+ * and dmin to dmax is the range of the text that is new. refresh compares this with
+ * the rows as they have to be now.
+ *
+ * Saving writes a new file, reads it again, and only then replaces the old one.
+ */
+
+#include "lib6502.i65"
+#include "tcdefs.i65"
+
+#define	COLS	32
+#define	ROWS	27		/* for the text, the row below has the status */
+#define	SCOLS	31		/* of the status, as the last column would scroll */
+#define	NAMEMAX	31		/* length of a file name with its drive */
+#define	INPMAX	20		/* what can be typed as a name */
+#define	CHUNK	64
+
+#define	NOROW	$00		/* high byte in rsh: nothing useful in this row */
+#define	BLANK	$ff		/* no text in this row */
+
+LF	=10
+CR	=13
+K_STOP	=3
+
+main	.(
+	.zero
+p	.word 0
+q	.word 0
+c	.word 0			; length for moveup and movedown
+cur	.word 0
+pos	.word 0			; the cursor
+text	.word 0			; these are here to make the program shorter
+tend	.word 0
+cutp	.word 0
+bend	.word 0
+top	.word 0			; first row on the screen
+dmin	.word 0
+dmax	.word 0
+n	.word 0			; length for open and close
+	.data
+msg	.word 0			; shown instead of the status, if not 0
+rsl	.dsb ROWS+1,0
+rsh	.dsb ROWS+1,0
+nsl	.dsb ROWS+1,0
+nsh	.dsb ROWS+1,0
+row	.byt 0
+col	.byt 0
+want	.byt 0			; column for cursor up and down, or $ff
+ch	.byt 0
+cnt	.byt 0
+changed	.byt 0
+sdirty	.byt 0			; print the status
+fd	.byt 0
+err	.byt 0
+eola	.byt CR			; end of a line in the file, the second one can be 0
+eolb	.byt LF
+eolset	.byt 0			; 1: a CR was read, 2: they are known
+last	.byt 0
+outb	.byt 0
+frdat	.word 0,0
+chpos	.byt 0
+chlen	.byt 0
+name	.dsb NAMEMAX+1,0
+inp	.dsb NAMEMAX+1,0
+tname	.dsb 2*NAMEMAX+12,0
+line	.dsb SCOLS+1,0
+chunk	.dsb CHUNK,0
+	.text
+
+	sta q
+	sty q+1
+	ldy #0
+skip	lda (q),y		; the name of the program
+	beq skipped
+	iny
+	bne skip
+skipped	iny
+	lda (q),y
+	beq alloc
+	cmp #"-"
+	beq usage
+	ldx #0
+getname	lda (q),y
+	sta name,x
+	beq gotname
+	iny
+	inx
+	cpx #NAMEMAX+1
+	bcc getname
+usage	lda #<usagetxt
+	ldy #>usagetxt
+	jsr strout
+	lda #E_ILLPAR
+	rts
+gotname	iny
+	lda (q),y
+	bne usage
+
+alloc	lda #<$1c00
+	sta n
+	lda #>$1c00
+	sta n+1
+more	lda n
+	ldy n+1
+	jsr malloc
+	bcc gotmem
+	lda n
+	sec
+	sbc #$80
+	sta n
+	bcs more
+	dec n+1
+	lda n+1
+	cmp #1
+	bcs more
+	lda #E_NOMEM
+	jmp failed
+gotmem	sta p
+	sty p+1
+	clc
+	adc n
+	sta bend
+	sta cutp
+	tya
+	adc n+1
+	sta bend+1
+	sta cutp+1
+	ldy #0
+	lda #LF
+	sta (p),y
+	inc p
+	bne g1
+	inc p+1
+g1	lda p
+	sta text
+	sta tend
+	sta top
+	sta pos
+	lda p+1
+	sta text+1
+	sta tend+1
+	sta top+1
+	sta pos+1
+	jsr endmark
+
+	lda name
+	beq start
+	jsr load
+	bcc start
+	cmp #E_FNOFIL
+	bne failed
+	lda #<newtxt
+	ldy #>newtxt
+	jsr setmsg
+
+start	lda #<onbreak
+	ldy #>onbreak
+	ldx #SIG_BRK
+	jsr signal
+	lda #$ff
+	sta want
+	lda #TC_NOECHO
+	jsr chrout
+	lda #TC_WCLS
+	jsr chrout
+	jsr clear
+	jsr nodirt
+
+mainloop ldx #STDIN		; print only if there is no other key
+	clc
+	jsr fgetc
+	bcc key
+	cmp #E_EOF
+	beq exit
+	jsr refresh
+	ldx #STDIN
+	sec
+	jsr fgetc
+	bcs exit
+key	jsr dokey
+	jmp mainloop
+
+exit	lda #TC_ATTR
+	jsr chrout
+	lda #0
+	jsr chrout
+	lda #TC_WCLS
+	jsr chrout
+	lda #TC_FF
+	jsr chrout
+	lda #TC_ECHO
+	jsr chrout
+	lda #0
+	jmp term
+
+/* the file can not be read. Error in AC */
+failed	pha
+	jsr crlfout
+	lda #<name
+	ldy #>name
+	jsr strout
+	lda #":"
+	jsr chrout
+	pla
+	pha
+	jsr errtext
+	jsr strout
+	jsr crlfout
+	pla
+onbreak	rts			; STOP is also a key
+
+/*------------------------------------ keys ------------------------------------*/
+
+dokey	.(
+	sta ch
+	lda msg+1
+	beq nomsg
+	lda #0
+	sta msg+1
+	inc sdirty
+nomsg	lda ch
+	cmp #" "
+	bcc special
+	cmp #$7f
+	bcs special
+	jsr insert
+	jmp newcol
+special	ldx #nkeys-1
+search	cmp keytab,x
+	beq found
+	dex
+	bpl search
+	rts
+found	cpx #KEEPCOL
+	bcs other
+	jmp call
+other	jsr call
+newcol	lda #$ff
+	sta want
+	rts
+call	txa
+	asl
+	tax
+	lda keyaddr+1,x
+	pha
+	lda keyaddr,x
+	pha
+	rts
+
+keytab	.byt TC_CUP, TC_CDWN, $f5, $f6
+KEEPCOL	=*-keytab		; these stay in the same column
+	.byt TC_CLFT, TC_CRGT, TC_HOME, 1, TC_CLR, 5
+	.byt TC_DEL, TC_BS, CR, LF
+	.byt $f1, $f2, 19, 23, $f3, 11, $f4, 21
+	.byt $f7, 17, K_STOP
+nkeys	=*-keytab
+keyaddr	.word k_up-1, k_down-1, k_pgup-1, k_pgdn-1
+	.word k_left-1, k_right-1, k_home-1, k_home-1, k_end-1, k_end-1
+	.word k_del-1, k_bs-1, newline-1, newline-1
+	.word k_help-1, k_save-1, k_save-1, k_saveas-1, k_cut-1, k_cut-1, k_paste-1, k_paste-1
+	.word k_quit-1, k_quit-1, k_quit-1
+	.)
+
+newline	lda #LF
+	sta ch
+insert	.(			; ch at the cursor
+	lda #1
+	sta n
+	lda #0
+	sta n+1
+	jsr open
+	bcs end
+	ldy #0
+	lda ch
+	sta (pos),y
+	jsr incpos
+end	rts
+	.)
+
+k_right	.(
+	lda pos
+	cmp tend
+	bne incpos
+	lda pos+1
+	cmp tend+1
+	beq end
+&incpos	inc pos
+	bne end
+	inc pos+1
+end	rts
+	.)
+
+k_left	.(			; C=1 at the start of the text
+	lda pos
+	cmp text
+	bne ok
+	lda pos+1
+	cmp text+1
+	bne ok
+	sec
+	rts
+ok	lda pos
+	bne low
+	dec pos+1
+low	dec pos
+	clc
+	rts
+	.)
+
+k_bs	.(
+	jsr k_left
+	bcc k_del
+	rts
+&k_del	lda pos
+	cmp tend
+	bne ok
+	lda pos+1
+	cmp tend+1
+	beq end
+ok	lda #1
+	sta n
+	lda #0
+	sta n+1
+	jsr close
+end	rts
+	.)
+
+k_home	jsr curpos
+	jsr linestart
+	lda p
+	sta pos
+	lda p+1
+	sta pos+1
+	rts
+
+k_end	.(
+	ldy #0
+loop	lda (pos),y
+	cmp #LF
+	beq end
+	jsr incpos
+	jmp loop
+end	rts
+	.)
+
+k_up	jsr getcol
+	jsr prevrow
+	jmp setcol
+
+k_down	jsr getcol
+	jsr downrow
+	jmp setcol
+
+k_pgup	.(
+	jsr getcol
+	lda #ROWS-1
+	sta cnt
+loop	jsr prevrow
+	bcs end
+	dec cnt
+	bne loop
+end	jmp setcol
+	.)
+
+k_pgdn	.(
+	jsr getcol
+	lda #ROWS-1
+	sta cnt
+loop	jsr downrow
+	bcs end
+	dec cnt
+	bne loop
+end	jmp setcol
+	.)
+
+/* cur = start of the row with the cursor, want = its column if not known */
+getcol	.(
+	jsr curpos
+	jsr rowstart
+	ldx want
+	inx
+	bne end
+	lda pos
+	sec
+	sbc cur
+	sta want
+end	rts
+	.)
+
+/* cursor to the column want of the row cur, or its end */
+setcol	.(
+	ldy #0
+loop	cpy want
+	beq end
+	lda (cur),y
+	cmp #LF
+	beq end
+	iny
+	bne loop
+end	tya
+	clc
+	adc cur
+	sta pos
+	lda cur+1
+	adc #0
+	sta pos+1
+	rts
+	.)
+
+k_cut	.(
+	jsr k_home
+	jsr k_end		; c = length with the LF, or that at tend
+	lda pos
+	sec
+	sbc p			; k_home leaves the start in p
+	sta c
+	lda pos+1
+	sbc p+1
+	sta c+1
+	ldx #1
+	lda pos			; n = length to delete
+	cmp tend
+	bne full
+	lda pos+1
+	cmp tend+1
+	bne full
+	dex
+full	txa
+	clc
+	adc c
+	sta n
+	lda c+1
+	adc #0
+	sta n+1
+	lda p
+	sta pos
+	lda p+1
+	sta pos+1
+	inc c
+	bne c1
+	inc c+1
+c1	lda n
+	ora n+1
+	beq end			; an empty line at the end
+
+	lda bend		; forget the old one
+	sta cutp
+	lda bend+1
+	sta cutp+1
+	lda bend
+	sec
+	sbc c
+	sta q
+	lda bend+1
+	sbc c+1
+	sta q+1
+	lda tend		; q has to be above tend
+	cmp q
+	lda tend+1
+	sbc q+1
+	bcs nospace
+	lda q
+	sta cutp
+	lda q+1
+	sta cutp+1
+	jsr movedown
+	jmp close
+end	rts
+&nospace lda #<fulltxt
+	ldy #>fulltxt
+	jsr setmsg
+	sec
+	rts
+	.)
+
+k_paste	.(
+	lda bend
+	sec
+	sbc cutp
+	sta n
+	lda bend+1
+	sbc cutp+1
+	sta n+1
+	ora n
+	beq end
+	jsr checkroom
+	bcs nospace
+	jsr k_home
+	jsr open
+	lda cutp
+	sta p
+	lda cutp+1
+	sta p+1
+	lda pos
+	sta q
+	clc
+	adc n
+	sta pos
+	lda pos+1
+	sta q+1
+	adc n+1
+	sta pos+1
+	lda n
+	sta c
+	lda n+1
+	sta c+1
+	jmp movedown
+end	rts
+	.)
+
+k_help	.(
+	jsr clear
+	lda #<helptxt
+	ldy #>helptxt
+	jsr strout
+	jsr getkey
+	jmp clear
+	.)
+
+k_quit	.(
+	lda changed
+	beq quit
+	lda #<quittxt
+	ldy #>quittxt
+	jsr yesno
+	cmp #"n"
+	beq quit
+	cmp #"y"
+	bne end
+	jsr k_save
+	bcs end
+quit	jmp exit
+end	rts
+	.)
+
+/*------------------------------------ text ------------------------------------*/
+
+curpos	lda pos
+	sta cur
+	lda pos+1
+	sta cur+1
+	rts
+
+/* p = start of the line with cur */
+linestart .(
+	lda cur
+	sta p
+	lda cur+1
+	sta p+1
+	ldy #0
+loop	lda p
+	bne low
+	dec p+1
+low	dec p
+	lda (p),y
+	cmp #LF
+	bne loop
+	inc p
+	bne end
+	inc p+1
+end	rts
+	.)
+
+/* cur = start of the row with cur */
+rowstart .(
+	jsr linestart
+	lda cur
+	sec
+	sbc p
+	tax
+	lda cur+1
+	sbc p+1
+	tay
+	txa
+	and #256-COLS
+	clc
+	adc p
+	sta cur
+	tya
+	adc p+1
+	sta cur+1
+	rts
+	.)
+
+/* cur = start of the row before, C=1 if there is none */
+prevrow	.(
+	lda cur
+	cmp text
+	bne ok
+	lda cur+1
+	cmp text+1
+	bne ok
+	sec
+	rts
+ok	lda cur
+	bne low
+	dec cur+1
+low	dec cur
+	jsr rowstart
+	clc
+	rts
+	.)
+
+/* cur = start of the next row, high byte BLANK if there is none */
+nextrow	.(
+	ldy #0
+loop	lda (cur),y
+	cmp #LF
+	beq found
+	iny
+	cpy #COLS
+	bne loop
+	dey			; + 1 below
+	bne add
+found	tya
+	clc
+	adc cur
+	tax
+	lda cur+1
+	adc #0
+	cmp tend+1
+	bne add
+	cpx tend
+	bne add
+	lda #BLANK
+	sta cur
+	sta cur+1
+	rts
+add	tya
+	sec
+	adc cur
+	sta cur
+	bcc end
+	inc cur+1
+end	rts
+	.)
+
+/* the same, but cur does not change if there is none, and C=1 */
+downrow	.(
+	lda cur
+	sta q
+	lda cur+1
+	sta q+1
+	jsr nextrow
+	lda cur+1
+	cmp #BLANK
+	bne ok
+	lda q
+	sta cur
+	lda q+1
+	sta cur+1
+	sec
+	rts
+ok	clc
+	rts
+	.)
+
+endmark	lda tend
+	sta p
+	lda tend+1
+	sta p+1
+	ldy #0
+	lda #LF
+	sta (p),y
+	rts
+
+/* C=1 if there is no space for n more bytes. The LF at tend has to fit too */
+checkroom .(
+	lda tend
+	clc
+	adc n
+	tax
+	lda tend+1
+	adc n+1
+	tay
+	cpx cutp
+	sbc cutp+1
+	rts
+	.)
+
+/* make space for n bytes at the cursor. C=1 if there is not enough */
+open	.(
+	jsr checkroom
+	bcc ok
+	lda bend		; the cut line has to go
+	sta cutp
+	lda bend+1
+	sta cutp+1
+	jsr checkroom
+	bcc ok
+	jmp nospace
+
+ok	stx cur			; new tend
+	sty cur+1
+	lda tend		; with the LF
+	sec
+	sbc pos
+	sta c
+	lda tend+1
+	sbc pos+1
+	sta c+1
+	inc c
+	bne c1
+	inc c+1
+c1	lda pos
+	sta p
+	clc
+	adc n
+	sta q
+	lda pos+1
+	sta p+1
+	adc n+1
+	sta q+1
+	lda cur
+	sta tend
+	lda cur+1
+	sta tend+1
+	jsr moveup
+
+	ldx #ROWS		; the rows behind it move
+rows	lda rsh,x
+	cmp #BLANK
+	beq next
+	lda pos
+	cmp rsl,x
+	lda pos+1
+	sbc rsh,x
+	bcs next
+	lda rsl,x
+	adc n
+	sta rsl,x
+	lda rsh,x
+	adc n+1
+	sta rsh,x
+next	dex
+	bpl rows
+	lda pos
+	cmp top
+	lda pos+1
+	sbc top+1
+	bcs dirt
+	lda top
+	adc n
+	sta top
+	lda top+1
+	adc n+1
+	sta top+1
+
+dirt	jsr mindirt
+	lda pos
+	cmp dmax
+	lda pos+1
+	sbc dmax+1
+	bcs before
+	lda dmax
+	adc n
+	sta dmax
+	lda dmax+1
+	adc n+1
+	sta dmax+1
+	jmp end
+before	lda pos			; C=1
+	adc n
+	sta dmax
+	lda pos+1
+	adc n+1
+	sta dmax+1
+	lda dmax		; - 2, the last one of the new bytes
+	sec
+	sbc #2
+	sta dmax
+	bcs end
+	dec dmax+1
+end	jsr setchanged
+	clc
+	rts
+	.)
+
+/* delete n bytes at the cursor */
+close	.(
+	lda pos
+	sta q
+	clc
+	adc n
+	sta p
+	sta cur			; end of what is deleted
+	lda pos+1
+	sta q+1
+	adc n+1
+	sta p+1
+	sta cur+1
+	lda tend		; with the LF
+	sec
+	sbc p
+	sta c
+	lda tend+1
+	sbc p+1
+	sta c+1
+	inc c
+	bne c1
+	inc c+1
+c1	lda tend
+	sec
+	sbc n
+	sta tend
+	lda tend+1
+	sbc n+1
+	sta tend+1
+	jsr movedown
+
+	ldx #ROWS
+rows	lda rsh,x
+	cmp #BLANK
+	beq next
+	lda pos
+	cmp rsl,x
+	lda pos+1
+	sbc rsh,x
+	bcs next
+	lda rsl,x
+	cmp cur
+	lda rsh,x
+	sbc cur+1
+	bcs behind
+	lda #NOROW		; starts in what is deleted
+	sta rsl,x
+	sta rsh,x
+	beq next
+behind	lda rsl,x
+	sbc n
+	sta rsl,x
+	lda rsh,x
+	sbc n+1
+	sta rsh,x
+next	dex
+	bpl rows
+
+	lda pos
+	cmp top
+	lda pos+1
+	sbc top+1
+	bcs dirt
+	lda top
+	cmp cur
+	lda top+1
+	sbc cur+1
+	bcs tbehind
+	lda pos
+	sta top
+	lda pos+1
+	sta top+1
+	jmp dirt
+tbehind	lda top
+	sbc n
+	sta top
+	lda top+1
+	sbc n+1
+	sta top+1
+
+dirt	jsr mindirt
+	lda dmax
+	cmp cur
+	lda dmax+1
+	sbc cur+1
+	bcs dbehind
+	lda pos
+	sta dmax
+	lda pos+1
+	sta dmax+1
+	jmp setchanged
+dbehind	lda dmax
+	sbc n
+	sta dmax
+	lda dmax+1
+	sbc n+1
+	sta dmax+1
+	jmp setchanged
+	.)
+
+mindirt	.(
+	lda pos
+	cmp dmin
+	lda pos+1
+	sbc dmin+1
+	bcs end
+	lda pos
+	sta dmin
+	lda pos+1
+	sta dmin+1
+end	rts
+	.)
+
+nodirt	lda #$ff
+	sta dmin
+	sta dmin+1
+	lda #0
+	sta dmax
+	sta dmax+1
+	rts
+
+setchanged .(
+	lda changed
+	bne end
+	inc changed
+	inc sdirty
+end	rts
+	.)
+
+/* copy c bytes from p to q, which is above */
+moveup	.(
+	lda c+1
+	tax
+	clc
+	adc p+1
+	sta p+1
+	txa
+	clc
+	adc q+1
+	sta q+1
+	inx
+	ldy c
+	beq page
+loop	dey
+	lda (p),y
+	sta (q),y
+	tya
+	bne loop
+page	dex
+	beq end
+	dec p+1
+	dec q+1
+	jmp loop		; YR = 0
+end	rts
+	.)
+
+/* copy c bytes from p to q, which is below or does not overlap */
+movedown .(
+	ldy #0
+	ldx c+1
+	beq rest
+page	lda (p),y
+	sta (q),y
+	iny
+	bne page
+	inc p+1
+	inc q+1
+	dex
+	bne page
+rest	ldx c
+	beq end
+loop	lda (p),y
+	sta (q),y
+	iny
+	dex
+	bne loop
+end	rts
+	.)
+
+/*----------------------------------- screen -----------------------------------*/
+
+/* empty screen, print everything the next time */
+clear	.(
+	lda #TC_FF
+	jsr chrout
+	ldx #ROWS
+	lda #BLANK
+loop	sta rsl,x
+	sta rsh,x
+	dex
+	bpl loop
+	lda #1
+	sta sdirty
+	rts
+	.)
+
+/* cursor to row XR, column AC */
+gotoxy	pha
+	lda #TC_CPOS
+	jsr chrout
+	txa
+	jsr chrout
+	pla
+	jmp chrout
+
+refresh	.(
+	lda pos			; is the cursor above the screen?
+	cmp top
+	lda pos+1
+	sbc top+1
+	bcs below
+	jsr curpos
+	jmp settop
+below	lda top			; the text before it can have changed
+	sta cur
+	lda top+1
+	sta cur+1
+settop	jsr rowstart
+layout	lda cur
+	sta top
+	lda cur+1
+	sta top+1
+	ldx #0
+lrow	lda cur
+	sta nsl,x
+	lda cur+1
+	sta nsh,x
+	cmp #BLANK
+	beq lnext
+	stx row
+	jsr nextrow
+	ldx row
+lnext	inx
+	cpx #ROWS+1
+	bcc lrow
+
+	lda pos			; is it below?
+	cmp nsl+ROWS
+	lda pos+1
+	sbc nsh+ROWS
+	bcc rows
+	jsr curpos
+	jsr rowstart
+	lda #ROWS-1
+	sta cnt
+back	jsr prevrow
+	bcs layout
+	dec cnt
+	bne back
+	jmp layout
+
+rows	ldx #0
+rloop	stx row
+	jsr dorow
+	ldx row
+	lda nsl,x
+	sta rsl,x
+	lda nsh,x
+	sta rsh,x
+	inx
+	cpx #ROWS
+	bcc rloop
+	lda nsl,x
+	sta rsl,x
+	lda nsh,x
+	sta rsh,x
+	jsr nodirt
+	lda sdirty
+	beq cursor
+	jsr status
+
+cursor	ldx #$ff
+find	inx
+	lda pos
+	cmp nsl+1,x
+	lda pos+1
+	sbc nsh+1,x
+	bcs find
+	lda pos
+	sec
+	sbc nsl,x
+	jmp gotoxy
+	.)
+
+/* print the row, if it is not on the screen yet */
+dorow	.(
+	jsr same
+	beq moved
+	lda nsh,x		; is it in the row below?
+	cmp #BLANK
+	beq moved
+	cmp rsh+1,x
+	bne notup
+	lda nsl,x
+	cmp rsl+1,x
+	bne notup
+	lda #TC_DELL
+	jsr scroll
+up	cpx #ROWS
+	bcs upend
+	lda rsl+1,x
+	sta rsl,x
+	lda rsh+1,x
+	sta rsh,x
+	inx
+	bne up
+upend	lda #NOROW
+	sta rsl,x
+	sta rsh,x
+	beq moved
+notup	lda rsh,x		; or does this one belong there?
+	cmp #BLANK
+	beq moved
+	cmp nsh+1,x
+	bne moved
+	lda rsl,x
+	cmp nsl+1,x
+	bne moved
+	lda #TC_INSL
+	jsr scroll
+	ldx #ROWS
+down	lda rsl-1,x
+	sta rsl,x
+	lda rsh-1,x
+	sta rsh,x
+	dex
+	cpx row
+	bne down
+	lda #NOROW
+	sta rsl,x
+	sta rsh,x
+
+moved	ldx row
+	lda #0
+	sta col
+	jsr same
+	bne print
+	lda rsh+1,x
+	cmp #NOROW
+	beq print
+	cmp nsh+1,x
+	bne part
+	lda rsl+1,x
+	cmp nsl+1,x
+	bne part
+	lda dmax		; the same rows, but is there something new?
+	cmp nsl,x
+	lda dmax+1
+	sbc nsh,x
+	bcc end
+	lda dmin
+	cmp nsl+1,x
+	lda dmin+1
+	sbc nsh+1,x
+	bcs end
+part	lda dmin		; what is before it can stay
+	sec
+	sbc nsl,x
+	tay
+	lda dmin+1
+	sbc nsh,x
+	bne print
+	cpy #COLS
+	bcs print
+	sty col
+
+print	lda col
+	jsr gotoxy
+	lda nsl,x
+	sta cur
+	lda nsh,x
+	sta cur+1
+	cmp #BLANK
+	beq rest
+	ldy col
+loop	lda (cur),y
+	cmp #LF
+	beq rest
+	jsr putch
+	iny
+	cpy #COLS
+	bne loop
+end	rts
+rest	lda #TC_CLL
+	jmp chrout
+
+same	ldx row			; Z=1 if the row starts with the same text
+	lda nsl,x
+	cmp rsl,x
+	bne ne
+	lda nsh,x
+	cmp rsh,x
+ne	rts
+
+scroll	pha			; print AC in this row, only for the rows with text
+	ldx #ROWS-1
+	lda #COLS-1
+	jsr gotoxy
+	lda #TC_WRU
+	jsr chrout
+	ldx row
+	lda #0
+	jsr gotoxy
+	pla
+	jsr chrout
+	lda #TC_WCLS
+	jmp chrout
+	.)
+
+/* print AC, reverse if it is no text */
+putch	.(
+	cmp #" "
+	bcc ctrl
+	cmp #$7f
+	bcs other
+	jmp chrout
+ctrl	ora #$40
+	.byt $2c
+other	lda #"?"
+	pha
+	lda #TC_ATTR_REV
+	jsr attr
+	pla
+	jsr chrout
+	lda #0
+&attr	pha
+	lda #TC_ATTR
+	jsr chrout
+	pla
+	jmp chrout
+	.)
+
+setmsg	sta msg
+	sty msg+1
+	inc sdirty
+	rts
+
+status	.(
+	lda #0
+	sta sdirty
+	jsr clrline
+	lda msg+1
+	beq nomsg
+	tay
+	lda msg
+	jsr addline
+	jmp putline
+nomsg	lda #<name
+	ldy #>name
+	ldx name
+	bne named
+	lda #<nonametxt
+	ldy #>nonametxt
+named	ldx #0
+	jsr addline
+	lda #" "
+	sta line+21
+	sta line+23
+	ldx changed
+	beq saved
+	lda #"*"
+saved	sta line+22
+	lda #<keystxt
+	ldy #>keystxt
+	ldx #24
+	jsr addline
+&putline ldx #ROWS
+	lda #0
+	jsr gotoxy
+	lda #TC_ATTR_REV
+	jsr attr
+	ldx #0
+loop	lda line,x
+	jsr chrout
+	inx
+	cpx #SCOLS
+	bcc loop
+	lda #0
+	jmp attr
+
+&clrline ldx #SCOLS-1
+	lda #" "
+clr	sta line,x
+	dex
+	bpl clr
+	inx
+	rts
+
+&addline sta p			; AC/YR to column XR
+	sty p+1
+	ldy #0
+add	lda (p),y
+	beq end
+	cpx #SCOLS
+	bcs end
+	sta line,x
+	inx
+	iny
+	bne add
+end	rts
+	.)
+
+/* show AC/YR at once */
+showmsg	sta q
+	sty q+1
+	jsr clrline
+	lda q
+	ldy q+1
+	jsr addline
+	inc sdirty
+	jmp putline
+
+/* a key, STOP if the input has ended */
+getkey	.(
+	ldx #STDIN
+	sec
+	jsr fgetc
+	bcc end
+	lda #K_STOP
+end	rts
+	.)
+
+/* ask AC/YR, returns the key in lower case */
+yesno	jsr showmsg
+	jsr getkey
+	ora #$20
+	rts
+
+/* read a name to inp. C=1 if there is none */
+askname	.(
+	lda #0
+	sta inp
+	sta cnt
+loop	jsr clrline
+	lda #<asktxt
+	ldy #>asktxt
+	jsr addline
+	lda #<inp
+	ldy #>inp
+	jsr addline
+	stx col
+	jsr putline
+	inc sdirty
+	ldx #ROWS
+	lda col
+	jsr gotoxy
+	jsr getkey
+	ldx cnt
+	cmp #CR
+	beq done
+	cmp #K_STOP
+	beq cancel
+	cmp #$f7
+	beq cancel
+	cmp #TC_BS
+	beq bs
+	cmp #" "+1
+	bcc loop
+	cmp #$7f
+	bcs loop
+	cpx #INPMAX
+	bcs loop
+	sta inp,x
+	inx
+	bne store
+bs	dex
+	bmi loop
+store	lda #0
+	sta inp,x
+	stx cnt
+	beq loop
+done	cpx #1
+	bcc cancel
+	clc
+	rts
+cancel	sec
+	rts
+	.)
+
+/*------------------------------------ files -----------------------------------*/
+
+/* open the file AC/YR to read it with getbyte */
+openrd	.(
+	ldx #OPEN_RD
+	jsr fopen
+	bcs end
+	stx fd
+	lda #0
+	sta chpos
+	sta chlen
+	clc
+end	rts
+	.)
+
+/* next byte of the file. C=1 at the end */
+getbyte	.(
+	ldx chpos
+	cpx chlen
+	bcc ok
+	jsr setchunk
+	lda #CHUNK
+	sta frdat+2
+	lda #<frdat
+	ldy #>frdat
+	ldx fd
+	sec
+	jsr fread
+	lda #CHUNK
+	sec
+	sbc frdat+2
+	sta chlen
+	ldx #0
+	cmp #1
+	bcs ok
+	sec
+	rts
+ok	lda chunk,x
+	inx
+	stx chpos
+	clc
+	rts
+
+&setchunk
+	lda #<chunk
+	sta frdat
+	lda #>chunk
+	sta frdat+1
+	lda #0
+	sta frdat+3
+	rts
+	.)
+
+/* read the file name to the empty text. C=1 and error in AC if that fails */
+load	.(
+	lda #<name
+	ldy #>name
+	jsr openrd
+	bcc isopen
+	rts
+isopen	lda text
+	sta cur
+	lda text+1
+	sta cur+1
+loop	jsr getbyte
+	bcs done
+	ldx eolset		; is it behind the CR of the first line?
+	cpx #1
+	bne decided
+	inc eolset
+	cmp #LF
+	bne decided
+	sta eolb
+decided	ldx last
+	sta last
+	cmp #CR
+	beq iscr
+	cmp #LF
+	bne store
+	cpx #CR
+	beq loop		; this line is stored already
+	ldx eolset
+	bne store
+	sta eola
+	stx eolb
+	inc eolset
+	inc eolset
+	bne store
+iscr	ldx eolset
+	bne line1
+	stx eolb		; until there is a LF
+	inc eolset
+line1	lda #LF
+store	ldy #0
+	sta (cur),y
+	inc cur
+	bne s1
+	inc cur+1
+s1	lda cur
+	sta tend
+	lda cur+1
+	sta tend+1
+	lda tend		; the LF at the end has to fit
+	cmp bend
+	lda tend+1
+	sbc bend+1
+	bcc loop
+	jsr done
+	lda #E_NOMEM
+	sec
+	rts
+done	ldx fd
+	jsr fclose
+	jsr endmark
+	clc
+	rts
+	.)
+
+/* start with the text for nextout */
+outinit	lda text
+	sta cur
+	lda text+1
+	sta cur+1
+	lda #0
+	sta outb
+	rts
+
+/* next byte for the file. C=1 at the end */
+nextout	.(
+	lda outb
+	bne second
+	lda cur
+	cmp tend
+	bne ok
+	lda cur+1
+	cmp tend+1
+	bne ok
+	sec
+	rts
+ok	ldy #0
+	lda (cur),y
+	inc cur
+	bne o1
+	inc cur+1
+o1	cmp #LF
+	bne end
+	lda eolb
+	sta outb
+	lda eola
+	clc
+	rts
+second	ldy #0
+	sty outb
+end	clc
+	rts
+	.)
+
+k_saveas .(
+	jsr askname
+	bcs end
+	lda #<inp
+	ldy #>inp
+	jsr openrd
+	bcs new
+	ldx fd
+	jsr fclose
+	lda #<repltxt
+	ldy #>repltxt
+	jsr yesno
+	cmp #"y"
+	bne cancel
+new	jsr swap
+	jsr dosave
+	bcc end
+	jsr swap		; keep the old name
+cancel	sec
+end	rts
+
+swap	ldx #NAMEMAX
+loop	lda name,x
+	ldy inp,x
+	sta inp,x
+	tya
+	sta name,x
+	dex
+	bpl loop
+	rts
+
+&k_save	lda name
+	beq k_saveas
+	; fall through
+	.)
+
+/* save the text. C=1 if that fails */
+dosave	.(
+	lda #<savetxt
+	ldy #>savetxt
+	jsr showmsg
+
+	ldx #0			; the new file is on the same drive
+	ldy #0			; YR = start of the name behind it
+prefix	lda name,x
+	beq pend
+	sta tname,x
+	inx
+	cmp #":"
+	beq part
+	cmp #"/"
+	bne prefix
+part	txa
+	tay
+	jmp prefix
+pend	tya
+	pha
+	ldx #0
+tail	lda tmptxt,x
+	sta tname,y
+	beq tend1
+	iny
+	inx
+	bne tail
+tend1	ldx #0
+second	iny			; and the name again, for FC_RENAME
+	lda name,x
+	sta tname,y
+	inx
+	cmp #0
+	bne second
+	pla
+	tay
+	ldx #0			; is it the same name?
+cmpname	lda name,y
+	beq cmpend
+	cmp #"A"
+	bcc nocase
+	ora #$20
+nocase	cmp tmptxt,x
+	bne create
+	iny
+	inx
+	bne cmpname
+cmpend	lda tmptxt,x
+	bne create
+	lda #E_FILLNAM
+	jmp fail
+
+create	jsr opentmp
+	bcc write
+	cmp #E_FILEXIST
+	bne tofail
+	jsr deltmp		; from a save that did not end
+	bcs tofail
+	jsr opentmp
+	bcc write
+tofail	jmp fail
+
+write	stx fd
+	jsr outinit
+wloop	ldx #0
+fill	stx chpos
+	jsr nextout
+	ldx chpos
+	bcs flush
+	sta chunk,x
+	inx
+	cpx #CHUNK
+	bcc fill
+flush	txa
+	beq written
+	pha
+	jsr setchunk
+	pla
+	sta frdat+2
+	lda #<frdat
+	ldy #>frdat
+	ldx fd
+	sec
+	jsr fwrite
+	bcc wloop
+	ldx fd
+	jsr fclose
+	jmp full
+
+written	ldx fd
+	jsr fclose
+again	lda #<tname		; the drive can still be writing
+	ldy #>tname
+	jsr openrd
+	bcc verify
+	cmp #E_FLOCKED
+	bne remove
+	jsr yield
+	jmp again
+verify	jsr outinit
+vloop	jsr nextout
+	bcs vend
+	sta ch
+	jsr getbyte
+	bcs differ
+	cmp ch
+	beq vloop
+	bne differ
+vend	jsr getbyte
+	bcc differ
+	ldx fd
+	jsr fclose
+
+	lda #<name
+	ldy #>name
+	ldx #FC_DELETE
+	jsr fcmd
+	bcc rename
+	cmp #E_FNOFIL
+	bne remove
+rename	lda #<tname
+	ldy #>tname
+	ldx #FC_RENAME
+	jsr fcmd
+	bcs fail		; the new file stays, as there is no other
+	lda #0
+	sta changed
+	lda #<donetxt
+	ldy #>donetxt
+	jsr setmsg
+	clc
+	rts
+
+differ	ldx fd
+	jsr fclose
+full	lda #E_FDISKFULL
+remove	pha
+	jsr deltmp
+	pla
+fail	jsr errtext
+	jsr setmsg
+	sec
+	rts
+
+opentmp	lda #<tname
+	ldy #>tname
+	ldx #OPEN_WR
+	jmp fopen
+deltmp	lda #<tname
+	ldy #>tname
+	ldx #FC_DELETE
+	jmp fcmd
+	.)
+
+/* text for the error AC -> AC/YR. apps/common.a65 has all of them, but that is
+   1K less for the text */
+errtext	.(
+	sta err
+	ldx #nerr-1
+loop	cmp errs,x
+	beq found
+	dex
+	bpl loop
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr hex
+	sta codetxt+6
+	lda err
+	and #$0f
+	jsr hex
+	sta codetxt+7
+	lda #<codetxt
+	ldy #>codetxt
+	rts
+found	txa
+	asl
+	tax
+	lda errtab,x
+	ldy errtab+1,x
+	rts
+hex	cmp #10
+	bcc digit
+	adc #6
+digit	adc #"0"
+	rts
+
+errs	.byt E_FDISKFULL, E_FWPROT, E_FLOCKED, E_FILLNAM, E_FNAMLEN, E_FNODRV, E_NOMEM
+nerr	=*-errs
+errtab	.word e_full, e_prot, e_lock, e_name, e_name, e_drive, fulltxt
+e_full	.asc "Not saved, the disk is full",0
+e_prot	.asc "The drive is read-only",0
+e_lock	.asc "The file is in use",0
+e_name	.asc "This name is not possible",0
+e_drive	.asc "There is no such drive",0
+	.data
+codetxt	.asc "Error 00",0
+	.text
+	.)
+
+tmptxt	.asc "edit.tmp",0
+nonametxt .asc "(no name)",0
+keystxt	.asc "F1 help",0
+newtxt	.asc "New file",0
+fulltxt	.asc "The text is too large",0
+savetxt	.asc "Saving",0
+donetxt	.asc "Saved",0
+asktxt	.asc "Save as: ",0
+repltxt	.asc "Replace this file? y/n",0
+quittxt	.asc "Save the changes? y/n",0
+usagetxt .byt CR,LF
+	.asc "Usage: edit [NAME]",CR,LF,0
+helptxt	.asc "edit",CR,LF,LF
+	.asc "F1  this help",CR,LF
+	.asc "F2  save         ctrl-S",CR,LF
+	.asc "    save as      ctrl-W",CR,LF
+	.asc "F3  cut line     ctrl-K",CR,LF
+	.asc "F4  paste line   ctrl-U",CR,LF
+	.asc "F5  page up",CR,LF
+	.asc "F6  page down",CR,LF
+	.asc "F7  quit         ctrl-Q, STOP",CR,LF,LF
+	.asc "HOME        start of the line",CR,LF
+	.asc "shift-HOME  end of the line",CR,LF
+	.asc "shift-DEL   delete to the right",CR,LF,LF
+	.asc "Press a key",0
+
+#include "apps/common.a65"
+	.)

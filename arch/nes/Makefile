@@ -67,6 +67,9 @@ $(BUILD)/header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
 $(BUILD)/geckos-header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
 	$(XA) -DPRGROM=$(GECKOS_PRGROM) -DBATTERY -o $@ $<
 
+$(BUILD)/disk-header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
+	$(XA) -DPRGROM=$(DISK_PRGROM) -DBATTERY -o $@ $<
+
 $(BUILD)/font.chr: font.a65 tools/mkchr.py Makefile | $(BUILD)
 	$(XA) -o $(BUILD)/font.bin $<
 	python3 tools/mkchr.py $(BUILD)/font.bin $@
@@ -110,16 +113,17 @@ $(BUILD)/romfs/ps: ../../sysapps/ps.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 	(cd ../../apps/lsh && xa -XCA65 -I../../arch/nes/include -I../../include -I../.. -R -LOSA2KERNEL -LLIB6502 lsh.a65 -o $(abspath $@))
 
-$(BUILD)/romfs/color: romfs/color.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
+$(BUILD)/romfs/color $(BUILD)/romfs/edit: $(BUILD)/romfs/%: romfs/%.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)
 
-# disk.nes is geckos.nes with more files, to test drive b:
-TESTSIZES = 0 1 63 64 255 256 257 512 3000 8193
+# disk.nes is geckos.nes with more files, to test drive b:. They need a larger ROM
+DISK_PRGROM = 128
+TESTSIZES = 0 1 63 64 255 256 257 512 2000 3000 8193
 TESTFILES = $(TESTSIZES:%=$(BUILD)/testfs/f%)
 
 $(TESTFILES) &: tools/mktestfiles.py Makefile | $(BUILD)
@@ -130,7 +134,7 @@ $(BUILD)/testfs/over: tests/disk/over.a65 $(TESTFILES)
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 -LOSA2KERNEL $< -o $@
 
 $(BUILD)/disk-fsrom.bin: $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over tools/mkfsrom.py Makefile | $(BUILD)
-	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over
+	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $$(( $(DISK_PRGROM) / 8 - 4 )) $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over
 
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb $(RAMSTART) -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<
@@ -155,9 +159,9 @@ $(BUILD)/geckos.nes: $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/lib
 	cat $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 	@test "$$(stat -c %s $@)" = "$$(( 16 + $(GECKOS_PRGROM) * 1024 + 8192 ))" || { echo "$@: wrong size"; rm -f $@; exit 1; }
 
-$(BUILD)/disk.nes: $(BUILD)/geckos.nes $(BUILD)/disk-fsrom.bin
-	cp $(BUILD)/geckos.mlb $(BUILD)/disk.mlb
-	cat $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/disk-fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
+$(BUILD)/disk.nes: $(BUILD)/geckos.nes $(BUILD)/disk-header.bin $(BUILD)/disk-fsrom.bin
+	python3 tools/lab2mlb.py --header $(BUILD)/disk-header.bin -o $(BUILD)/disk.mlb 0-2:$(BUILD)/geckos.lab 2:$(BUILD)/librom.lab $$(( $(DISK_PRGROM) / 8 - 1 )):$(BUILD)/kernrom.lab
+	cat $(BUILD)/disk-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/disk-fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 
 $(LIBTESTS:%=$(BUILD)/%.nes): $(BUILD)/%.nes: $(BUILD)/header.bin $(BUILD)/%.bin $(BUILD)/librom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr tools/lab2mlb.py
 	python3 tools/lab2mlb.py -o $(BUILD)/$*.mlb 0-2:$(BUILD)/$*.lab 2:$(BUILD)/librom.lab 3:$(BUILD)/kernrom.lab

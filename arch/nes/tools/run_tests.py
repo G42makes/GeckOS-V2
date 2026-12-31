@@ -10,6 +10,7 @@ is read here is described in tests/testlib.i65.
 import argparse
 import glob
 import os
+import random
 import shutil
 import sys
 
@@ -272,10 +273,10 @@ def run_geckos(emu, rom):
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", frames=120)
+    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", frames=120)
     # one line for each file, with its size in 10 columns
     build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv")
+    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit")
     sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
              *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
     expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
@@ -367,6 +368,251 @@ class Shell:
         # commands of the shell print this in the same row, others in a new one
         if "".join(rows := self.run(command)) != command + " ?":
             raise TestFailure(f"{command!r} prints {rows}, expected an error")
+
+
+class Editor:
+    """Uses the program edit, and knows what has to be on the screen and in the file."""
+
+    ROWS = 27
+    STATUS = 31
+
+    def __init__(self, shell, name, text=None, eol="\r\n"):
+        self.emu, self.keyboard, self.shell = shell.emu, shell.keyboard, shell
+        self.text, self.eol, self.name = text or "", eol, name
+        self.pos, self.want, self.cut, self.changed = 0, None, "", False
+        self.keyboard.type(f"edit {name}".strip() + "\r")
+        self.wait("New file" if name and text is None else self.status())
+
+    def status(self):
+        mark = " * " if self.changed else "   "
+        return f"{self.name or '(no name)':21}{mark}F1 help"
+
+    def wait(self, status):
+        """Waits until this is in the status row."""
+        for _ in range(180):
+            rows, reverse = console(self.emu, 10)
+            if rows[-1] == status and set(range(self.STATUS - 1)) <= reverse[-1]:
+                return
+        raise TestFailure(f"the status of edit is {rows[-1]!r}, expected {status!r}")
+
+    @classmethod
+    def load(cls, data):
+        """The text of a file, and its line ends."""
+        text = data.decode("latin-1")
+        first = min((text.find(c) for c in "\r\n" if c in text), default=None)
+        eol = "\r\n" if first is None or text[first:first + 2] == "\r\n" else text[first]
+        return text.replace("\r\n", "\n").replace("\r", "\n"), eol
+
+    def data(self):
+        return self.text.replace("\n", self.eol).encode("latin-1")
+
+    def layout(self):
+        """The start of each row, and the end of the text."""
+        starts, start = [], 0
+        for line in self.text.split("\n"):
+            starts += range(start, start + len(line) + 1, CON_COLS)
+            start += len(line) + 1
+        return starts, start
+
+    def key(self, *keys):
+        """Presses a key, and does the same with the text here."""
+        self.keyboard.press(*keys)
+        starts, end = self.layout()
+        row = max(n for n, start in enumerate(starts) if start <= self.pos)
+        line = self.text.rfind("\n", 0, self.pos) + 1
+        line_end = (self.text + "\n").find("\n", self.pos)
+        steps = {"up": -1, "down": 1, "f5": 1 - self.ROWS, "f6": self.ROWS - 1}
+        before = self.text
+        if keys[0] in steps:
+            if self.want is None:
+                self.want = self.pos - starts[row]
+            row = min(max(row + steps[keys[0]], 0), len(starts) - 1)
+            last = (starts + [end])[row + 1] - 1
+            self.pos = min(starts[row] + self.want, last)
+            return
+        self.want = None
+        if keys == ("left",):
+            self.pos = max(self.pos - 1, 0)
+        elif keys == ("right",):
+            self.pos = min(self.pos + 1, len(self.text))
+        elif keys == ("clrhome",):
+            self.pos = line
+        elif keys == ("lshift", "clrhome"):
+            self.pos = line_end
+        elif keys == ("del",):
+            if self.pos:
+                self.pos -= 1
+                self.text = self.text[:self.pos] + self.text[self.pos + 1:]
+        elif keys == ("lshift", "del"):
+            self.text = self.text[:self.pos] + self.text[self.pos + 1:]
+        elif keys == ("f3",):
+            if self.text[line:]:
+                self.cut = self.text[line:line_end] + "\n"
+                self.text = self.text[:line] + self.text[line_end + 1:]
+            self.pos = line
+        elif keys == ("f4",):
+            if self.cut:
+                self.text = self.text[:line] + self.cut + self.text[line:]
+                self.pos = line + len(self.cut)
+        else:
+            char = {code: char for char, code in Keyboard.TYPE.items()}[keys].replace("\r", "\n")
+            self.text = self.text[:self.pos] + char + self.text[self.pos:]
+            self.pos += 1
+        self.changed |= self.text != before
+
+    def type(self, text):
+        for char in text:
+            self.key(*Keyboard.TYPE[char])
+
+    def check(self, what):
+        """Compares the screen. Only the editor knows its first row, so all are tried."""
+        self.wait(self.status())
+        for _ in range(60):         # a new page takes a moment
+            if self.matches():
+                return
+        raise TestFailure(f"the screen of edit is wrong after {what}, cursor at {self.pos}, "
+                          f"text {self.text!r}")
+
+    def matches(self):
+        rows, reverse = console(self.emu, 5)
+        starts, end = self.layout()
+        cursor = max(n for n, start in enumerate(starts) if start <= self.pos)
+        shown = []
+        for start, stop in zip(starts, starts[1:] + [end]):
+            row = self.text[start:stop].rstrip("\n")
+            plain = "".join(c if " " <= c < "\x7f" else "?" if c >= "\x7f" else chr(ord(c) + 64) for c in row)
+            shown.append((plain.rstrip(), {n for n, c in enumerate(row) if not " " <= c < "\x7f"}))
+        for top in range(max(cursor - self.ROWS + 1, 0), cursor + 1):
+            expected = (shown[top:] + [("", set())] * self.ROWS)[:self.ROWS]
+            seen = list(zip(rows, (set(r) for r in reverse)))[:self.ROWS]
+            for part in (expected, seen):       # the cursor blinks
+                n, cell = cursor - top, self.pos - starts[cursor]
+                part[n] = (part[n][0], part[n][1] - {cell})
+            if seen == expected:
+                return True
+        return False
+
+    def save(self, status="Saved"):
+        self.keyboard.press("f2")
+        self.wait(status)
+        self.changed = self.changed and status != "Saved"
+
+    def ask(self, question, *keys):
+        self.wait(question)
+        for key in keys:
+            self.keyboard.press(key)
+
+    def quit(self, *keys):
+        self.keyboard.press(*(keys or ("f7",)))
+        if self.changed:
+            self.ask("Save the changes? y/n", "n")
+        self.shell.prompt("the end of edit")
+
+
+def edit_files(shell, files, check):
+    """Tests the program edit on drive b:."""
+    # A new file
+    editor = Editor(shell, "b:text")
+    editor.type("Hello, World!\r\rThis line is longer than the screen of the NES.\rend")
+    editor.check("typing")
+    editor.save()
+    editor.quit()
+    files["text"] = editor.data()
+    check("edit with a new file")
+    shell.run("cat b:text", "", "Hello, World!", "This line is longer than the scr", "een of the NES.", "end")
+
+    # Random keys, the same each time
+    rand = random.Random(6502)
+    moves = [("left",), ("right",), ("up",), ("down",), ("clrhome",), ("lshift", "clrhome"), ("f5",), ("f6",)]
+    changes = [("return",), ("del",), ("lshift", "del"), ("f3",), ("f4",), ("space",)]
+    editor = Editor(shell, "b:text", *Editor.load(files["text"]))
+    for part in range(60):
+        done = []
+        for _ in range(8):
+            kind = rand.random()
+            keys = [rand.choice(moves if kind < 0.4 else changes)] if kind < 0.75 else \
+                [Keyboard.TYPE[c] for c in "some words "[:rand.randrange(12)]]
+            for key in keys:
+                editor.key(*key)
+            done += keys
+        editor.check(done)
+    editor.save()
+    editor.key("left")      # "Saved" stays until the next key
+    editor.check("saving")
+    files["text"] = editor.data()
+    editor.type("not saved")
+    editor.quit()
+    check("edit with random keys")
+
+    # Any bytes, and other line ends
+    for name, data in (("f2000", content(2000)), ("readme", None)):
+        shell.run(f"copy {name} b:other", "")
+        if data is None:
+            with open(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme"), "rb") as f:
+                data = f.read()
+        editor = Editor(shell, "b:other", *Editor.load(data))
+        editor.check("the start")
+        for key in ("f6", "f6", "down", "f5"):
+            editor.key(key)
+            editor.check(key)
+        editor.key("return")
+        editor.save()
+        editor.quit()
+        files["other"] = editor.data()
+        check(f"edit with {name}")
+        shell.run("rm b:other", "")
+        del files["other"]
+
+    # Names, and all that can go wrong
+    editor = Editor(shell, "")
+    editor.type("one")
+    editor.keyboard.press("f2")
+    editor.ask("Save as:")
+    editor.keyboard.type("b:texx\x08t\r")
+    editor.ask("Replace this file? y/n", "n")
+    editor.keyboard.press("ctrl", "w")
+    editor.ask("Save as:")
+    editor.keyboard.type("b:one\r")
+    editor.wait("Saved")
+    editor.name, editor.changed = "b:one", False
+    editor.key("left")
+    editor.check("saving with a name")
+    files["one"] = b"one"
+    check("edit without a name")
+    editor.type("2")
+    for name, error in (("a:one", "The drive is read-only"), ("b:edit.TMP", "This name is not possible"),
+                        ("b:a?b", "This name is not possible"), ("b:1234567890123456", "This name is not possible")):
+        editor.keyboard.press("ctrl", "w")
+        editor.ask("Save as:")
+        editor.keyboard.type(name + "\r")
+        editor.wait(error)
+        check(f"saving as {name}")
+    editor.key("left")
+    editor.check("errors")
+    editor.keyboard.press("f1")
+    if not any("this help" in row for row in console(shell.emu)[0]):
+        raise TestFailure("edit shows no help")
+    editor.keyboard.press("space")
+    editor.check("the help")
+    editor.quit("stop")
+    shell.run("copy b:one b:two", "")       # the shell does not see that STOP
+    files["two"] = b"one"
+    check("leaving edit without saving")
+    shell.run("cd b:", "")
+    editor = Editor(shell, "one", "one")
+    editor.key("return")
+    editor.save()
+    editor.quit()
+    files["one"] = editor.data()
+    check("edit after cd b:")
+    shell.run("a:")
+    shell.run("edit f8193", "", "f8193:The text is too large")
+    shell.run("edit b:a?b", "", "b:a?b:This name is not possible")
+    shell.run("edit a b", "", "Usage: edit [NAME]")
+    for name in ("one", "two", "text"):
+        shell.run(f"rm b:{name}", "")
+        del files[name]
+    check("removing the files of edit")
 
 
 def run_disk(emu, rom):
@@ -520,6 +766,7 @@ def run_disk(emu, rom):
     other = shell.prompt("F8")
     for command in ("type b:cut", "del b:cut", "rename b:cut b:x", "copy f1 b:cut", "format b:x"):
         shell.fails(command)
+    shell.run("edit b:cut", "", "b:cut:The file is in use")
     shell = restart()
     check("a reset while writing")
 
@@ -533,6 +780,7 @@ def run_disk(emu, rom):
     shell.run("format b:x", "")
     files.clear()
     check("format")
+    edit_files(shell, files, check)     # needs space for two copies of a file
     shell.keyboard.type("copy f3000 b:one\r")
     shell.keyboard.press("f8")
     shell.keyboard.type("copy f3000 b:two\r")
@@ -541,6 +789,28 @@ def run_disk(emu, rom):
     shell.prompt("copy")
     files["one"] = files["two"] = content(3000)
     check("copying with both shells")
+
+    # As much text as possible
+    shell.run("rm b:one b:two", "")
+    files.clear()
+    editor = Editor(shell, "b:max")
+    editor.type("a line of 31 characters, and LF")
+    editor.key("f3")
+    while (status := console(emu, 40)[0][-1]) != "The text is too large":
+        editor.key("f4")
+    capacity = len(editor.text) - 32        # the last one was not inserted
+    editor.text, editor.pos = editor.text[:capacity], capacity
+    editor.save()
+    editor.key("up")
+    editor.check("filling the memory")
+    editor.quit()
+    files["max"] = editor.data()
+    check("saving a large text")
+    editor = Editor(shell, "b:max", *Editor.load(files["max"]))
+    editor.check("loading a large text")
+    editor.quit()
+    shell.run("rm b:max", "")
+    files.clear()
 
     # STOP gives the prompt back, and the copy goes on
     if total > 100:
@@ -567,6 +837,11 @@ def run_disk(emu, rom):
     shell.run("cat f1 > b:none")
     files["none"] = b""
     check("writing to a full disk")
+    editor = Editor(shell, "b:fill2")
+    editor.type("text")
+    editor.save("Not saved, the disk is full")
+    editor.quit()
+    check("edit with a full disk")
     shell.run("rm b:fill", "")
     del files["fill"]
     shell.run("copy f3000 b:again", "")
@@ -605,7 +880,7 @@ def run_disk(emu, rom):
     restart(image)
     files.clear()
     check("start without a header")
-    return f"{total} blocks"
+    return f"{total} blocks, edit has space for {capacity} characters"
 
 
 # ROMs that are used with the shell
