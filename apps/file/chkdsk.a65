@@ -30,12 +30,15 @@
 main	.(
 	.zero
 argp	.word 0
+	.data
+status	.byt 0			; return code, the last error
 	.text
 
 	sta argp
 	sty argp+1
 
 	ldy #0
+	sty status
 l0	lda (argp),y
 	beq first
 	iny
@@ -60,9 +63,10 @@ l1
 	ldy argp+1
 	ldx #FC_CHKDSK
 	jsr fcmd
-
-	/* TODO: print error code */
-
+	bcc done
+	sta status
+	jsr error
+done
 	ldy #0
 l2	lda (argp),y
 	beq next
@@ -73,8 +77,28 @@ next
 	lda (argp),y
 	bne ok
 
-	lda #0
+	lda status
 	rts
+
+	; print the name at argp and the error in AC
+error	.(
+	pha
+	jsr crlferr
+	lda argp
+	ldy argp+1
+	jsr etxtout
+	lda #":"
+	jsr echrout
+	pla
+	jsr strerror
+	jsr etxtout
+crlferr	lda #13
+	jsr echrout
+	lda #10
+echrout	ldx #STDERR
+	sec
+	jmp fputc
+	.)
 
 etxtout	
 	.zero
@@ -94,7 +118,8 @@ t0	lda (tp),y
 te	rts
 
 usagetxt
-	.byt 13,10,"Usage:",13,10," chkdsk dir1 [dir2 ...]",13,10,0
+	.byt 13,10,"Usage:",13,10," chkdsk name1 [name2 ...]",13,10,0
 
+#include "../common.a65"
 	.)
 

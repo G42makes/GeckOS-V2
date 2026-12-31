@@ -73,10 +73,33 @@ c3	iny
 	ldy argp+1
 	ldx #FC_RENAME
 	jsr fcmd
-
-	/* TODO: print error code */
-
+	bcs failed
+	lda #0
 	rts
+failed	pha
+	jsr error
+	pla
+	rts
+
+	; print the name at argp and the error in AC
+error	.(
+	pha
+	jsr crlferr
+	lda argp
+	ldy argp+1
+	jsr etxtout
+	lda #":"
+	jsr echrout
+	pla
+	jsr strerror
+	jsr etxtout
+crlferr	lda #13
+	jsr echrout
+	lda #10
+echrout	ldx #STDERR
+	sec
+	jmp fputc
+	.)
 
 etxtout	
 	.zero
@@ -98,5 +121,6 @@ te	rts
 usagetxt
 	.byt 13,10,"Usage:",13,10," mv oldfilename newfilename",13,10,0
 
+#include "../common.a65"
 	.)
 
