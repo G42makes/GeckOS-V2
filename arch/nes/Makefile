@@ -104,6 +104,9 @@ $(BUILD)/romfs/ls: ../../apps/file/ls.a65 ../../apps/common.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/rm $(BUILD)/romfs/mv: $(BUILD)/romfs/%: ../../apps/file/%.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../apps/file && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 $*.a65 -o $(abspath $@))
 
+$(BUILD)/romfs/cp: ../../apps/file/cp.a65 ../../apps/common.a65 | $(BUILD)/romfs
+	(cd ../../apps/file && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 -LOSA2KERNEL cp.a65 -o $(abspath $@))
+
 FILTERS = $(BUILD)/romfs/cat $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump
 
 $(FILTERS): $(BUILD)/romfs/%: ../../apps/filter/%.a65 ../../apps/filter/loop.a65 ../../apps/common.a65 include/lib6502.i65 | $(BUILD)/romfs
@@ -125,7 +128,7 @@ $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/color $(BUILD)/romfs/edit: $(BUILD)/romfs/%: romfs/%.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit $(BUILD)/romfs/kill $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump $(BUILD)/romfs/lsmem $(BUILD)/romfs/lmon
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/cp $(BUILD)/romfs/edit $(BUILD)/romfs/kill $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump $(BUILD)/romfs/lsmem $(BUILD)/romfs/lmon
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)

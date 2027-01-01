@@ -7,7 +7,7 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a file server with two drives. Drive `a:` is in the cartridge ROM
-and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv`, `edit`, `kill`, `more`, `wc`, `hexdump`,
+and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv`, `cp`, `edit`, `kill`, `more`, `wc`, `hexdump`,
 `lsmem` and `lmon`. Drive `b:` is in the cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
@@ -118,7 +118,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   with what they should be. It ends programs with KILL, STOP and `kill` at many points, also while
   they are loaded, and checks that no lock, stream or zero page is left over. The output of `more`, `wc` and
   `hexdump` is compared with what Python makes of the same files, and the output of `lsmem` with its list of
-  blocks. `lmon` has to assemble and run a program. It needs 64 KB of RAM.
+  blocks. `lmon` has to assemble and run a program. `cp` has to copy, replace, and leave nothing behind if
+  it fails. It needs 64 KB of RAM.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -325,7 +326,7 @@ rm b:list b:hello
   file cannot be deleted, renamed or replaced.
 * `>` and `copy` fail if the file exists, delete it first. `>>` in `lsh` appends.
 * If the drive gets full, the file keeps what did fit. COPY fails then,
-  and `cat` prints `STREAM NO LISTENER`.
+  and `cat` prints `STREAM NO LISTENER`. `cp` deletes the incomplete copy, also after STOP.
 * COPY waits until the new file is complete. STOP gives the prompt back before that, and the
   copy goes on.
 * `format b:x` deletes everything, without asking. The name after `b:` is ignored.
@@ -460,8 +461,10 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
 | DIR, DIR b:, TYPE readme | list files on a drive, or print a file
 | COPY readme b:x, RENAME b:x b:y, DEL b:y | copy, rename and delete files
-| ls, cat readme, ps, lsh, color, rm b:x, mv b:x b:y | run the `lib6502` programs from the ROM file system.
+| ls, cat readme, ps, lsh, color, rm b:x, mv b:x b:y, cp b:x b:y | run the `lib6502` programs from the ROM file system.
   `ls -l` also prints the sizes.
+| cp readme ls b:, cp -f b:x b:y | copy several files to a drive, or replace a file, see
+  link:../apps/file/cp.1.adoc[cp(1)]. The command COPY is faster, but copies one file and replaces none.
 | more b:x | print a file page by page. `q` ends it, all other keys go on. `ls -l \| more` works too.
 | wc b:x b:y | count the lines, words and bytes of files
 | hexdump b:x | print a file in hex, 8 bytes in a row to fit on the screen. `hexdump -l b:x > b:y` has 16

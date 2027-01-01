@@ -274,12 +274,12 @@ def run_geckos(emu, rom):
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill",
+    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "cp", "edit", "kill",
            "more", "wc", "hexdump", "lsmem", "lmon", frames=120)
     # one line for each file, with its size in 10 columns
     build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill", "more", "wc", "hexdump",
-             "lsmem", "lmon")
+    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "cp", "edit", "kill", "more", "wc",
+             "hexdump", "lsmem", "lmon")
     sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
              *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
     expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
@@ -905,6 +905,135 @@ def monitor_programs(emu, shell, files, check, disk_size):
     check("STOP before COPY")
 
 
+def copy_files(emu, files, check, restart, size):
+    """The program cp, on empty and on full drives."""
+    total = RamDisk(size).blocks
+
+    def start(**contents):
+        """A new drive with these files."""
+        image = RamDisk(size)
+        files.clear()
+        for name, data in contents.items():
+            files[name] = data
+            image.add(name, data)
+        return restart(image)
+
+    shell = start(old=b"old")
+    for n in (0, 1, 63, 64, 255, 256, 257, 512, 2000):
+        shell.run(f"cp f{n} b:x", "")
+        files["x"] = content(n)
+        shell.run("cp b:x b:y", "")
+        files["y"] = content(n)
+        check(f"cp with {n} bytes")
+        shell.run("rm b:x b:y", "")
+        del files["x"], files["y"]
+    for command, *names in (("cp f1 b:", "f1"), ("cp f63 f64 b:", "f63", "f64"), ("cp a:f255 b:/", "f255")):
+        shell.run(command, "")
+        files.update((name, content(int(name[1:]))) for name in names)
+        check(command)
+    shell.run("cd b:", "")
+    shell.run("cp f63 here", "")
+    files["here"] = content(63)
+    check("cp after cd b:")
+    shell.run("a:")
+
+    usage = ("", "Usage:", " cp [-f] source target", " cp [-f] source... drive:")
+    for command in ("cp", "cp f1", "cp -f", "cp -f f1", "cp -x f1 b:x", "cp f1 f63 b:x"):
+        shell.run(command, *usage)
+    for command, *lines in (
+            ("cp f512 b:old", "b:old:FILE EXISTS"), ("cp b:old b:OLD", "b:OLD:FILE EXISTS"),
+            ("cp none b:x", "none:FILE NOT FOUND"), ("cp f1 a:x", "a:x:WRITE PROTECTED"),
+            ("cp -f f1 a:x", "a:x:WRITE PROTECTED"), ("cp f1 b:a?b", "b:a?b:ILLEGAL FILE NAME"),
+            ("cp f1 x:y", "x:y:ILLEGAL DEVICE NUMBER"),
+            ("cp f1 b:1234567890123456", "b:1234567890123456:FILE NAME TOO", " LONG")):
+        shell.run(command, "", *lines)
+    check("cp with errors")
+    # goes on after an error
+    shell.run("cp f1 none f2000 b:", "", "b:f1:FILE EXISTS", "none:FILE NOT FOUND")
+    files["f2000"] = content(2000)
+    check("cp with errors in between")
+
+    shell.run("cp -f f512 b:old", "")
+    files["old"] = content(512)
+    shell.run("cp -f f257 b:new", "")
+    files["new"] = content(257)
+    shell.run("cp -f b:new b:new", "")
+    shell.run("cp -f f1 f0 b:", "")
+    files["f0"] = b""
+    check("cp -f")
+    shell.run("cp f64 b:cp.tmp", "")
+    files["cp.tmp"] = content(64)
+    shell.run("cp -f f1 b:CP.tmp", "", "b:CP.tmp:ILLEGAL FILE NAME")
+    check("cp -f to its own file")
+    shell.run("cp -f f1 b:new", "")     # replaces the file of a cp that did not end
+    files["new"] = content(1)
+    del files["cp.tmp"]
+    check("cp -f with an old cp.tmp")
+
+    # A command can have 32 characters in the console, but more in a script
+    long = "b:" + "z" * 65
+    shell = start(script=f"cp f1 {long}\r\ncp f1 b:ok\r\n".encode())
+    seen = "".join(shell.run("lsh b:script"))
+    if f"{long[:63]}:FILE NAME TOO LONG" not in seen:
+        raise TestFailure(f"cp with a very long name prints {seen!r}")
+    files["ok"] = content(1)
+    check("cp in a script")
+
+    # STOP deletes the copy, KILL leaves it
+    length = 8193 if total > 100 else 3000
+    shell = start(old=b"old")
+    for command in (f"cp f{length} b:x", f"cp -f f{length} b:old"):
+        for frames in (90, 110, 150):
+            shell.keyboard.type(command + "\r")
+            emu.call("advance_frame", frames=frames)
+            shell.keyboard.press("stop")
+            shell.prompt("STOP")
+            check(f"STOP of {command}")
+    shell.keyboard.press("f8")
+    shell.prompt("F8")
+    shell.keyboard.type("kill 2a 0")
+    shell.keyboard.press("f8")
+    shell.prompt("F8")
+    shell.keyboard.type(f"cp -f f{length} b:old\r")
+    emu.call("advance_frame", frames=150)
+    shell.keyboard.press("f8")
+    shell.keyboard.press("return")
+    shell.prompt("KILL")
+    shell.keyboard.press("f8")
+    shell.prompt("F8")
+    if "cp.tmp" not in " ".join(shell.run("ls b:")):
+        raise TestFailure("KILL did not stop cp")
+    shell.run(f"cp -f f{length} b:old", "")
+    files["old"] = content(length)
+    check("cp -f after KILL")
+
+    # 11 blocks are free, and f3000 needs 12. Its end is in the stream when the disk is full
+    fill = bytes(range(251)) * ((total - 12) * 256 // 251)
+    shell = start(old=b"old", fill=fill)
+    free = total - sum((len(data) + 255) // 256 for data in files.values())
+    need = (len(content(3000)) + 255) // 256
+    while free >= need:         # as the size of fill is not exact
+        shell.run(f"cp f1 b:one{free}", "")
+        files[f"one{free}"] = content(1)
+        free -= 1
+    shell.run("cp f3000 b:x", "", "b:x:DISK FULL")
+    check("cp to a full disk")
+    shell.run("cp -f f3000 b:old", "", "b:old:DISK FULL")
+    check("cp -f to a full disk")
+    shell.run("cp f3000 f2000 b:", "", "b:f3000:DISK FULL")
+    files["f2000"] = content(2000)
+    check("the next file fits")
+    free -= 8
+    for n in range(free):
+        shell.run(f"cp f256 b:last{n}", "")
+        files[f"last{n}"] = content(256)
+    check("no free block")
+    shell.run("cp f1 b:x", "", "b:x:DISK FULL")
+    shell.run("cp f0 b:x", "")
+    files["x"] = b""
+    check("an empty file needs no block")
+
+
 def run_disk(emu, rom):
     """Uses drive b: and compares its RAM with what has to be there."""
     size = ram_size(rom)
@@ -1113,6 +1242,8 @@ def run_disk(emu, rom):
         files["long"] = content(8193)
         emu.call("advance_frame", frames=600)
         check("STOP while copying")
+
+    copy_files(emu, files, check, restart, size)
 
     image = RamDisk(size)
     files.clear()
