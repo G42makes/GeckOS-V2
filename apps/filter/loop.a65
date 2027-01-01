@@ -93,6 +93,7 @@ ecrlfout
 	jsr ecout
 	lda #10
 ecout	ldx #STDERR
+	sec
 	jmp fputc
 
 	.zero

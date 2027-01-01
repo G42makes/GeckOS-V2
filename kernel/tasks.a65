@@ -448,13 +448,20 @@ k1 	  .(
 	  sta taskTab + TT_STATUS,x
 
 	  ; if we are the foreground process, set the parent as foreground process
-	  lda taskTab + TT_PARENT,x
-	  tay
+	  .(
+	  lda taskTab + TT_STDCIN,x
+	  tax
+	  lda #SC_GETFGPID
+	  jsr STRCMD
+	  cpy div2
+	  bne nofg
+	  ldx div2
+	  ldy taskTab + TT_PARENT,x
 	  lda taskTab + TT_STDCIN,x
 	  tax
 	  lda #SC_FGPID
 	  jsr STRCMD
-
+nofg	  .)
 	  ldx div2
 
 	  ; free all threads with the task

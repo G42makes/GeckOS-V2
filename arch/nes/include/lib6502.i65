@@ -6,9 +6,11 @@
  * to start programs only returns an error.
  *
  * All programs include this file, so it also tells apps/common.a65 that the CPU
- * has no decimal mode.
+ * has no decimal mode, and programs how large the console is.
  */
 #define	NOBCD
+#define	CONSOLE_ROWS	28
+#define	CONSOLE_COLS	32
 
 #ifdef MON_NOEXEC
 #define	mon_forkto	notimp

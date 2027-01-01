@@ -47,14 +47,7 @@ first	.(		; loop over files
 
 	lda nfiles
 	beq endok
-
-	lda prev
-	cmp #13
-	bne notailtotal
-	inc tlines
-	bne notailtotal
-	inc tlines+1
-notailtotal
+	bmi endok		; the first file failed
 
 	jsr spout
 	lda tlines
@@ -174,9 +167,22 @@ rderr	; end of file
 	cmp #13
 	bne trunclast
 	inc flines
-	bne trunclast
+	bne t1
 	inc flines+1
+t1	inc tlines
+	bne trunclast
+	inc tlines+1
 trunclast	
+	; a word can end with the file
+	lda isword
+	beq nolast
+	inc fwords
+	bne t2
+	inc fwords+1
+t2	inc twords
+	bne nolast
+	inc twords+1
+nolast
 	ldx fileno
 	cpx #STDIN
 	beq r1

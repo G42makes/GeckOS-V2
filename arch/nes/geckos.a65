@@ -85,6 +85,9 @@ disconnect .(
 	ldx #STDIN
 	lda #SC_NUL
 	jsr STRCMD
+	ldx #STDCIN
+	lda #SC_NUL
+	jsr STRCMD
 	ldx #STDOUT
 	lda #SC_EOF
 	jsr STRCMD
