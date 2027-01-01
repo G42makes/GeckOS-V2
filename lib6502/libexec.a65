@@ -53,6 +53,12 @@
 strerr	rts
 
 &&Forkto
+#ifdef KILL_SIGNAL
+	jsr sigoff
+	jsr forkto1
+	jmp sigon
+forkto1
+#endif
 	sta zth
 	sty zth+1
 
@@ -352,6 +358,9 @@ libfork .(		/* this is the routine where the new task is started */
 	pha
 ;.byt 2
 	jsr taskinit
+#ifdef KILL_SIGNAL
+	jsr sigoff
+#endif
 	; ending the task while it loads would leave the locks of the library set,
 	; so SIG_BRK has to wait
 	lda #SIGMASK-SIG_BRK
@@ -439,6 +448,9 @@ noerr	lda #0
 	lda #SIGMASK
 	clc
 	jsr SETSIG
+#ifdef KILL_SIGNAL
+	jsr sigon
+#endif
 
 	lda #>term-1
 	pha
@@ -515,6 +527,12 @@ nosuicide
 errzero	pla
 	jmp TERM
 cleanup
+#ifdef KILL_SIGNAL
+	lda #0			; no more signals, the memory of the handler goes
+	tay
+	sec
+	jsr SETSIG
+#endif
 	ldy #LT_FTAB
 l0	lda (zta),y
 	bne closefd
@@ -525,8 +543,14 @@ l1	iny
 	jsr GETPID
 	jsr bcleanpid		; free all memory allocated by this task
 	jsr zpidfree
+#ifdef KILL_SIGNAL
+	jsr GETPID
+	pla
+	jmp KILL		; with all threads
+#else
 	pla
 	jmp TERM
+#endif
 
 closefd	
 	and #5
@@ -572,6 +596,12 @@ doload	.(
 cp	.word 0
 	.text
 
+#ifdef KILL_SIGNAL
+	jsr sigoff		; the file is in no table of this routine
+	jsr doload1
+	jmp sigon
+doload1
+#endif
 	sta zth
 	sty zth+1	
 

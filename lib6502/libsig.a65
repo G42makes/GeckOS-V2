@@ -102,6 +102,25 @@ rxsig	.(
 	lda zth+1
 	pha
 l1	tsx
+#ifdef KILL_SIGNAL
+	ldy #LT_BUSY
+	lda (zta),y
+	beq ready
+	lda $0105,x		; not now: sigon sends it again
+	ldy #LT_LATE
+	ora (zta),y
+	sta (zta),y
+	jmp endsig
+ready	lda $0105,x
+	and #SIG_KILL
+	beq nokill
+	ldy #LT_NTHREADS	; ends the other threads too
+	lda #1
+	sta (zta),y
+	lda #$ff
+	jmp Term
+nokill
+#endif
 	ldy #NUMOFSIG-1
 l0	lda $0105,x	; signal mask
 	and sigtab,y

@@ -107,8 +107,8 @@ $(BUILD)/romfs/rm $(BUILD)/romfs/mv: $(BUILD)/romfs/%: ../../apps/file/%.a65 ../
 $(BUILD)/romfs/cat: ../../apps/filter/cat.a65 ../../apps/filter/loop.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../apps/filter && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 cat.a65 -o $(abspath $@))
 
-$(BUILD)/romfs/ps: ../../sysapps/ps.a65 | $(BUILD)/romfs
-	(cd ../../sysapps && xa -XCA65 -I../arch/nes/include -I../include -I.. -R -LLIB6502 -LOSA2KERNEL ps.a65 -o $(abspath $@))
+$(BUILD)/romfs/ps $(BUILD)/romfs/kill: $(BUILD)/romfs/%: ../../sysapps/%.a65 ../../apps/common.a65 | $(BUILD)/romfs
+	(cd ../../sysapps && xa -XCA65 -I../arch/nes/include -I../include -I.. -R -LLIB6502 -LOSA2KERNEL $*.a65 -o $(abspath $@))
 
 $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 	(cd ../../apps/lsh && xa -XCA65 -I../../arch/nes/include -I../../include -I../.. -R -LOSA2KERNEL -LLIB6502 lsh.a65 -o $(abspath $@))
@@ -116,7 +116,7 @@ $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/color $(BUILD)/romfs/edit: $(BUILD)/romfs/%: romfs/%.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit $(BUILD)/romfs/kill
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)
@@ -130,11 +130,13 @@ $(TESTFILES) &: tools/mktestfiles.py Makefile | $(BUILD)
 	mkdir -p $(BUILD)/testfs
 	python3 tools/mktestfiles.py $(BUILD)/testfs $(TESTSIZES)
 
-$(BUILD)/testfs/over: tests/disk/over.a65 $(TESTFILES)
+TESTPROGS = $(BUILD)/testfs/over $(BUILD)/testfs/hold
+
+$(TESTPROGS): $(BUILD)/testfs/%: tests/disk/%.a65 $(TESTFILES)
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 -LOSA2KERNEL $< -o $@
 
-$(BUILD)/disk-fsrom.bin: $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over tools/mkfsrom.py Makefile | $(BUILD)
-	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $$(( $(DISK_PRGROM) / 8 - 4 )) $(ROMFS_FILES) $(TESTFILES) $(BUILD)/testfs/over
+$(BUILD)/disk-fsrom.bin: $(ROMFS_FILES) $(TESTFILES) $(TESTPROGS) tools/mkfsrom.py Makefile | $(BUILD)
+	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $$(( $(DISK_PRGROM) / 8 - 4 )) $(ROMFS_FILES) $(TESTFILES) $(TESTPROGS)
 
 $(KTESTS:%=$(BUILD)/%.bin): $(BUILD)/%.bin: ktests/%.a65 $(KSOURCES) Makefile | $(BUILD)
 	$(XA) -R -bt 32768 -bz 64 -bd 1920 -bb $(RAMSTART) -o $(BUILD)/$*.o65 -l $(BUILD)/$*.lab $<

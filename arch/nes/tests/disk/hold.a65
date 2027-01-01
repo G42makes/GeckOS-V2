@@ -1,0 +1,47 @@
+/*
+ * hold - keeps a file open and opens it again and again, until it is ended. For the test
+ * disk.nes, which ends it at any point of these calls.
+ */
+
+#include "lib6502.i65"
+#include "fdefs.i65"
+
+main	.(
+	.zero
+block	.word 0
+	.text
+
+	jsr open
+	bcs end
+loop	jsr open		; fails while other programs use the last streams
+	bcs memory
+	jsr fclose
+memory	lda #<500
+	ldy #>500
+	jsr malloc
+	bcs end
+	sta block
+	sty block+1
+	jsr pipe
+	bcs free
+	tya
+	pha
+	jsr fclose
+	pla
+	tax
+	jsr fclose
+free	lda block
+	ldy block+1
+	jsr mfree
+	bcc loop
+end	rts
+
+open	lda #<name
+	ldy #>name
+	ldx #OPEN_RD
+	jmp fopen
+
+	.data
+name	.asc "a:f1",0
+	.text
+	.)

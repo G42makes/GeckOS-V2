@@ -29,7 +29,11 @@
 #define	NUMOFSIG	6	/* number of handled signals */
 #define	PATHLEN		64	/* 64 byte max path len, incl drive byte */
 #define	MAXFILES	16	/* number of open files */
-#define	CMDLEN		128	/* maximum length of command line saved */
+#ifdef KILL_SIGNAL
+#define	CMDLEN		126	/* maximum length of command line saved */
+#else
+#define	CMDLEN		128
+#endif
 #define	ENVLEN		192	/* size of env var list (max 256 byte) */
 
 
@@ -41,7 +45,13 @@
 #define	LT_FSTRW	0+(LT_FTAB+2*MAXFILES)	/* table with write streams */
 #define	LT_PATH		0+(LT_FTAB+3*MAXFILES)	/* PATHLEN byte path */
 #define	LT_CMDPARS	0+LT_PATH+PATHLEN	/* command line parameter */
-#define	LT_ENV		0+(LT_CMDPARS+CMDLEN)	/* environment var list */
+#ifdef KILL_SIGNAL
+#define	LT_BUSY		0+(LT_CMDPARS+CMDLEN)	/* >0: signals have to wait, see sigoff */
+#define	LT_LATE		1+(LT_CMDPARS+CMDLEN)	/* the signals that wait */
+#define	LT_ENV		2+(LT_CMDPARS+CMDLEN)	/* environment var list */
+#else
+#define	LT_ENV		0+(LT_CMDPARS+CMDLEN)
+#endif
 #define	LT_SLEN		LT_ENV+ENVLEN		/* length of struct */
 
 zta	= TASKSAVE
@@ -49,7 +59,11 @@ zth	= THREADSAVE
 zen	= ENVSAVE
 
 /* signals that a task gets, see libsig.a65. The kernel handles SIG_SUSPEND */
+#ifdef KILL_SIGNAL
+#define	SIGMASK		(SIG_USR1+SIG_USR2+SIG_CONT+SIG_BRK+SIG_CHLD+SIG_KILL)
+#else
 #define	SIGMASK		(SIG_USR1+SIG_USR2+SIG_CONT+SIG_BRK+SIG_CHLD)
+#endif
 
 #define	LSEM_MEM	%00000001	/* semaphore for mem subsystem */
 #define	LSEM_FILE	%00000010	/* semaphore for file subsystem */
