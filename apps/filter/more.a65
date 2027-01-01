@@ -21,7 +21,18 @@
 
 ****************************************************************************/
 
+/*
+ * CONSOLE_ROWS and CONSOLE_COLS can be defined by lib6502.i65 if the port has a console of
+ * a fixed size that sends keys only after RETURN. Then they are the default, and TC_NOECHO
+ * is used to get single keys.
+ */
+
 #include "lib6502.i65"
+#ifdef CONSOLE_ROWS
+#include "fdefs.i65"
+#include "kdefs.i65"
+#include "tcdefs.i65"
+#endif
 
 #define	BUFLEN	128	/* single byte index, no overflow */
 
@@ -37,7 +48,18 @@ argp	.word 0
 	ldy #>usagetxt
 	jmp strout
 
-first   jsr fileloop
+first
+#ifdef CONSOLE_ROWS
+	tya
+	pha
+	lda #<onbreak
+	ldy #>onbreak
+	ldx #SIG_BRK
+	jsr signal
+	pla
+	tay
+#endif
+	jsr fileloop
 	jmp showerr
 
 	; -----------------------------
@@ -49,19 +71,63 @@ optC	jsr parsebyte
 	sta numC
 	rts
 
+	; wait for a key. Returns C=1 to quit
+waitkey .(
+#ifdef CONSOLE_ROWS
+	lda #TC_NOECHO
+	jsr chrout
+#endif
+	sec
+	ldx #STDCIN
+	jsr fgetc
+#ifdef CONSOLE_ROWS
+	php
+	pha
+	lda #TC_ECHO
+	jsr chrout
+	pla
+	plp
+#endif
+	bcs quit
+	cmp #"q"
+	beq quit
+	cmp #"Q"
+	beq quit
+	clc
+quit	rts
+	.)
+
+#ifdef CONSOLE_ROWS
+	; STOP. The console has to be in line mode again
+onbreak	lda #TC_ECHO
+	jsr chrout
+	lda #E_INT
+	jmp term
+#endif
+
 	.data
 nfiles	.byt <-1
+#ifdef CONSOLE_ROWS
+numL	.byt CONSOLE_ROWS-1
+numC	.byt CONSOLE_COLS
+#else
 numL	.byt 24
 numC	.byt 40
+#endif
 	
 usagetxt
 	.asc 13,10, "Usage:"
 	.asc 13,10, "  more [opts] [file1] [file2] ... "
 	.asc 13,10, "Prints the given files (or stdin if no file given) "
-	.asc "page by page, expecting a keypress after each page"
+	.asc "page by page, expecting a keypress after each page (q quits)"
 	.asc 13,10, "Options:"
+#ifdef CONSOLE_ROWS
+	.asc 13,10, " -C <n>    columns on screen"
+	.asc 13,10, " -L <n>    lines in a page"
+#else
 	.asc 13,10, " -C <n>    Assume <n> columns on screen (default: 40)"
-	.asc 13,10, " -L <n>    Assume <n> lines on screen (default: 25)"
+	.asc 13,10, " -L <n>    Print <n> lines in a page (default: 24)"
+#endif
 	.byt 13, 10, 0
 
 nextfilestr
@@ -114,15 +180,21 @@ moreexist
 	ldy argp+1
 	jsr strout
 	; wait keypress
-	sec
-	ldx #STDCIN
-	jsr fgetc
+	jsr waitkey
+	bcs quitall
 	jsr crlfout
 	lda #0
 	sta curL
 	sta curC
 	sta prev
 singlefile
+	rts
+
+quitall	jsr crlfout
+	pla			; end fileloop
+	pla
+	lda #E_OK
+	sec
 	rts
 	.)
 
@@ -186,16 +258,19 @@ lf	; new line
 	ldy #>morestr
 	jsr strout
 	; wait keypress
-	sec
-	ldx #STDCIN
-	jsr fgetc
+	jsr waitkey
+	php
 	; go to start line
 	lda #<clrstr
 	ldy #>clrstr
 	jsr strout
+	plp
 	; restore ptr
 	pla
 	tay
+	bcc cont
+	lda #E_OK		; quit: ends the loops without an error message
+	rts
 
 cont	cpy rdlen
 	bne cploop
@@ -206,14 +281,18 @@ writebuf .(
 	tya
 	sec
 	sbc prevwp
+	beq nothing		; the page ends with the buffer
 	sta fwdat+2
 	lda #0
 	sta fwdat+3
-	sty prevwp
-	lda #<outbuf
+	lda prevwp		; go on behind what is already written
+	clc
+	adc #<outbuf
 	sta fwdat
 	lda #>outbuf
+	adc #0
 	sta fwdat+1
+	sty prevwp
 wrloop	
 	lda #<fwdat
 	ldy #>fwdat
@@ -221,10 +300,10 @@ wrloop
 	sec
 	jsr fwrite
 	bcs wrerr
-	lda frdat+2
-	ora frdat+3
+	lda fwdat+2		; the stream may take only a part
+	ora fwdat+3
 	bne wrloop
-	clc
+nothing	clc
 	lda #E_OK
 wrerr	ldy prevwp
 	rts

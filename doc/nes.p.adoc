@@ -7,8 +7,8 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a file server with two drives. Drive `a:` is in the cartridge ROM
-and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv`, `edit` and `kill`. Drive `b:` is in
-the cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
+and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv`, `edit`, `kill`, `more`, `wc`, `hexdump`,
+`lsmem` and `lmon`. Drive `b:` is in the cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -72,10 +72,10 @@ MAPPER=fme7::
 PRGRAM=512::
   Cartridge RAM in KB: 8, 16, 32, 64, 128, 256 or 512. See MEMORY MAP for what it
   means for the tasks.
-GECKOS_PRGROM=64::
+GECKOS_PRGROM=128::
   PRG ROM size of _geckos.nes_ in KB (64, 128, 256 or 512). Banks 3 to the
-  second-to-last bank hold the ROM file system (`fsrom.bin`), giving 32 KB of file
-  storage at 64 KB.
+  second-to-last bank hold the ROM file system (`fsrom.bin`), giving 96 KB of file
+  storage at 128 KB. The programs need more than the 32 KB that 64 KB leave.
 TESTS="boot ram"::
   Only build and run these tests.
 
@@ -116,7 +116,9 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   test reads the RAM and compares all files, the directory and the free blocks with what
   has to be there. It also types random keys into `edit`, and compares the screen and the file
   with what they should be. It ends programs with KILL, STOP and `kill` at many points, also while
-  they are loaded, and checks that no lock, stream or zero page is left over. It needs 64 KB of RAM.
+  they are loaded, and checks that no lock, stream or zero page is left over. The output of `more`, `wc` and
+  `hexdump` is compared with what Python makes of the same files, and the output of `lsmem` with its list of
+  blocks. `lmon` has to assemble and run a program. It needs 64 KB of RAM.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -460,6 +462,14 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
 | COPY readme b:x, RENAME b:x b:y, DEL b:y | copy, rename and delete files
 | ls, cat readme, ps, lsh, color, rm b:x, mv b:x b:y | run the `lib6502` programs from the ROM file system.
   `ls -l` also prints the sizes.
+| more b:x | print a file page by page. `q` ends it, all other keys go on. `ls -l \| more` works too.
+| wc b:x b:y | count the lines, words and bytes of files
+| hexdump b:x | print a file in hex, 8 bytes in a row to fit on the screen. `hexdump -l b:x > b:y` has 16
+  bytes in a row, as on other systems.
+| lsmem | how much of its RAM and of the zero page `lsmem` uses. `-c` lists the blocks of memory, `-m` and `-z`
+  print maps of the RAM and the zero page. Each task has its own RAM, so the RAM of other tasks is not
+  listed, except with 8 KB of cartridge RAM.
+| lmon | machine language monitor, see MONITOR
 | edit b:x | change a text file, see EDITOR
 | LOGOFF | start the shell again
 |===
@@ -516,6 +526,29 @@ the text is saved. The last row shows the name, and a `*` if there is something 
   saved is lost then.
 * It is made for the console of the NES, with 28 rows of 32 characters, but only uses `lib6502`. The
   source is _arch/nes/romfs/edit.a65_.
+
+== MONITOR
+`lmon` shows and changes memory, and has an assembler and a disassembler. `x` ends it. All commands are in
+link:../apps/lmon/lmon.1.adoc[lmon(1)], for example:
+
+----
+>a 7c00 lda #2a
+>;7C02 sta 7c10
+>;7C05 rts
+>;7C06
+>g 7c00
+>m 7c10
+>,7C10 2A 00 00 00:*...
+----
+
+* It sees what a program sees: the internal RAM, its own 8 KB RAM bank at $6000, and the ROM banks that are
+  selected. `lmon` itself ends below $7900, so $7900 to $7fff is free for own code.
+* Nothing is protected. Writing to the memory of the kernel or to registers can stop the system. Code
+  that never returns can be ended with KILL in the other shell.
+* `M` prints 4 bytes in a row, to fit on the screen. `P 8` changes it to 8. A line can be changed with the cursor
+  keys and sent again with RETURN.
+* STOP ends a long output, not the monitor.
+* `S` and `L` with files do not work in `lmon`, on all systems.
 
 === Keys in the emulator
 Mesen connects the Family BASIC keyboard by itself, and maps it to a PC keyboard with
@@ -613,6 +646,25 @@ upstream pull requests:
   the task that ran before, instead of its own.
 * `nes/kill` -- `sysapps/kill.a65`: a PID that does not exist was accepted, and could damage another task.
   Errors gave the return code 0.
+* `nes/filters` -- `apps/filter/more.a65`: after each page, it printed the start of its buffer again
+  and left out the end. It lost text if a stream took only a part of it, and ended with an error
+  if a page ended exactly with the buffer.
+* `nes/filters` -- `apps/filter/wc.a65`: the last word was not counted without white space behind it, and the
+  total did not include the last line of files that end with CR.
+* `nes/filters` -- `apps/filter/loop.a65`: error messages could lose characters, as `fputc` was called
+  without waiting.
+* `nes/filters` -- `sysapps/mon/mon.a65`: the shell waited forever if both programs of a pipe ended at nearly
+  the same time, as there is only one signal for both.
+* `nes/filters` -- `sysapps/mon/mon.a65`: a shell that is started from the ROM had no STDCIN. So in `ls | more`,
+  `more` took its keys from the output of `ls`.
+* `nes/filters` -- `kernel/tasks.a65`: each program that ended made its parent the foreground task, also if another
+  one was in the foreground. STOP did not reach the second program of a pipe then.
+* `nes/monitor` -- `sysapps/lsmem.a65`: the title of the next list was printed in the last row of a map.
+* `nes/monitor` -- `apps/lmon/lmon.a65`: it replaced the signal handler of `lib6502`, so KILL could not free its
+  zero page. The return code after `X` was random.
+* `nes/monitor` -- `sysapps/mon/mon.a65`, `apps/lmon/shmon.a65`: a STOP that was pressed before a command, or that
+  ended a program, also counted for the next command. COPY did not wait for the end of the copy then, and
+  `lmon` ended a listing after the first row.
 
 == SEE ALSO
 link:build.7.adoc[build(7)],
