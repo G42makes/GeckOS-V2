@@ -112,13 +112,20 @@ $(FILTERS): $(BUILD)/romfs/%: ../../apps/filter/%.a65 ../../apps/filter/loop.a65
 $(BUILD)/romfs/ps $(BUILD)/romfs/kill: $(BUILD)/romfs/%: ../../sysapps/%.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../sysapps && xa -XCA65 -I../arch/nes/include -I../include -I.. -R -LLIB6502 -LOSA2KERNEL $*.a65 -o $(abspath $@))
 
+$(BUILD)/romfs/lsmem: ../../sysapps/lsmem.a65 ../../apps/common.a65 include/lib6502.i65 | $(BUILD)/romfs
+	(cd ../../sysapps && xa -XCA65 -I../arch/nes/include -I../include -I.. -R -LLIB6502 -LOSA2KERNEL lsmem.a65 -o $(abspath $@))
+
+# without -XMASM: in shmon.a65, there is code behind a colon in comments
+$(BUILD)/romfs/lmon: ../../apps/lmon/lmon.a65 ../../apps/lmon/shmon.a65 include/lib6502.i65 | $(BUILD)/romfs
+	(cd ../../apps/lmon && xa -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 -LOSA2KERNEL lmon.a65 -o $(abspath $@))
+
 $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 	(cd ../../apps/lsh && xa -XCA65 -I../../arch/nes/include -I../../include -I../.. -R -LOSA2KERNEL -LLIB6502 lsh.a65 -o $(abspath $@))
 
 $(BUILD)/romfs/color $(BUILD)/romfs/edit: $(BUILD)/romfs/%: romfs/%.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit $(BUILD)/romfs/kill $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit $(BUILD)/romfs/kill $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump $(BUILD)/romfs/lsmem $(BUILD)/romfs/lmon
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)

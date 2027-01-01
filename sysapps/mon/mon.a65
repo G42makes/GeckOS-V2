@@ -269,6 +269,7 @@ ploop     jsr checksig
 p2        jsr MLINEIN:
 ;.byt 2
 	  bcs sterm
+	  jsr SERBRK		; forget a STOP from before the command
 p1        jsr CHRGOT
 	  jmp px1
 px2       jsr CHRGET
