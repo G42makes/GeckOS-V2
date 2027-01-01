@@ -163,7 +163,8 @@ $(BUILD)/geckos.nes: $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/lib
 	cat $(BUILD)/geckos-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 	@test "$$(stat -c %s $@)" = "$$(( 16 + $(GECKOS_PRGROM) * 1024 + 8192 ))" || { echo "$@: wrong size"; rm -f $@; exit 1; }
 
-$(BUILD)/disk.nes: $(BUILD)/geckos.nes $(BUILD)/disk-header.bin $(BUILD)/disk-fsrom.bin
+# The test loads boot.nes in between, so that the emulator saves and reloads the RAM
+$(BUILD)/disk.nes: $(BUILD)/geckos.nes $(BUILD)/disk-header.bin $(BUILD)/disk-fsrom.bin | $(BUILD)/boot.nes
 	python3 tools/lab2mlb.py --header $(BUILD)/disk-header.bin -o $(BUILD)/disk.mlb 0-2:$(BUILD)/geckos.lab 2:$(BUILD)/librom.lab $$(( $(DISK_PRGROM) / 8 - 1 )):$(BUILD)/kernrom.lab
 	cat $(BUILD)/disk-header.bin $(BUILD)/geckos.bin $(BUILD)/librom.bin $(BUILD)/disk-fsrom.bin $(BUILD)/kernrom.bin $(BUILD)/font.chr > $@
 

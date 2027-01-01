@@ -721,7 +721,7 @@ def hexdump(data, width):
         printed = "".join(chr(byte & 127) if 32 <= byte & 127 < 127 else "." for byte in row)
         if width == 8:
             values = " ".join(row[n:n + 4].hex().ljust(8) for n in (0, 4))
-            text += f"{start:04X} {values}".upper() + f"  {printed}\r\n"
+            text += f"{start:04X} {values}".upper() + f" {printed}\r\n"
         else:
             values = "".join(f" {byte:02X}" for byte in row).ljust(48)
             text += f".{start:04X}{values}  {printed}\r\n"
@@ -756,7 +756,11 @@ def filter_programs(emu, shell, files, check, size):
             check(f"hexdump {option}{name}")
             shell.run("rm b:hex", "")
             del files["hex"]
-    shell.run("hexdump f63", "", *hexdump(content(63), 8).decode().splitlines())
+    rows = [row.rstrip() for row in hexdump(content(63), 8).decode().splitlines()]
+    shell.run("hexdump f63", "", *rows)
+    seen = console(emu)[0]
+    if seen[(start := seen.index(rows[0])):start + len(rows)] != rows:      # with 32 columns it skips rows
+        raise TestFailure(f"hexdump f63 has empty rows: {seen}")
 
     def page(what):
         """Waits for the prompt of more, returns the rows above it."""

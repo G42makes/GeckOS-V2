@@ -183,16 +183,28 @@ sploop
 	iny
 	cpy optlong
 	bne sploop
+	jsr gap
 	lda index
 	sta optlong
-	; fallthrough	
+	jmp printable
+	.)
+
+	; the space before the printable version
+gap	.(
+#ifdef NARROW
+	lda optlong
+	cmp #8
+	beq one
+#endif
+	jsr spout
+one	jmp spout
 	.)
 
 	;----------------------------------	
 	; print printable version
 &endline .(
-	jsr spout
-	jsr spout
+	jsr gap
+&printable
 	ldy #0
 prout	lda lbuf,y
 	and #127
