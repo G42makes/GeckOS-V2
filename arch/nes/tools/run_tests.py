@@ -728,7 +728,7 @@ def hexdump(data, width):
     return text.encode()
 
 
-def filter_programs(emu, shell, files, check):
+def filter_programs(emu, shell, files, check, size):
     """more, wc and hexdump with the files of filter_texts on drive b:."""
     texts = filter_texts()
 
@@ -749,7 +749,8 @@ def filter_programs(emu, shell, files, check):
     shell.run("wc b:no", "", "b:no:FILE NOT FOUND")
 
     for option, width in (("", 8), ("-l ", 16)):
-        for name, data in (("f257", content(257)), ("f3000", content(3000))):
+        for length in (257, 3000 if size > 65536 else 512):     # the drive has only 8 KB with 64 KB
+            name, data = f"f{length}", content(length)
             shell.run(f"hexdump {option}{name} > b:hex", "")
             files["hex"] = hexdump(data, width)
             check(f"hexdump {option}{name}")
@@ -765,16 +766,16 @@ def filter_programs(emu, shell, files, check):
                 return console(emu, 15)[0][:-1]     # as in Shell.prompt
         raise TestFailure(f"{what}: more does not wait, the last rows are {rows[-3:]}")
 
-    size = CON_ROWS - 1
+    page_size = CON_ROWS - 1
     for command, name in (("more b:text", "text"), ("more b:page", "page"), ("cat b:text | more", "text")):
         rows = console_rows(texts[name])
         shell.keyboard.type(command + "\r")
-        for start in range(0, len(rows) - size, size):
-            if (seen := page(command)) != rows[start:start + size]:
-                raise TestFailure(f"{command!r} shows {seen}, expected {rows[start:start + size]}")
+        for start in range(0, len(rows) - page_size, page_size):
+            if (seen := page(command)) != rows[start:start + page_size]:
+                raise TestFailure(f"{command!r} shows {seen}, expected {rows[start:start + page_size]}")
             shell.keyboard.press("space" if start else "return")
         seen = shell.prompt(command)
-        rest = [row for row in rows[start + size:] if row]
+        rest = [row for row in rows[start + page_size:] if row]
         if rest and seen[-len(rest) - 1:-1] != rest:
             raise TestFailure(f"{command!r} ends with {seen}, expected {rest}")
     # The shell has to get lines again. In the third case cat has ended before STOP
@@ -1014,7 +1015,7 @@ def run_disk(emu, rom):
         files[name] = text.encode()
         image.add(name, files[name])
     shell = restart(image)
-    filter_programs(emu, shell, files, check)
+    filter_programs(emu, shell, files, check, size)
     check("more, wc and hexdump")
 
     # A full disk: the file ends where the last block does
