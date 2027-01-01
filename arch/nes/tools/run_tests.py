@@ -11,6 +11,7 @@ import argparse
 import glob
 import os
 import random
+import re
 import shutil
 import sys
 
@@ -274,10 +275,11 @@ def run_geckos(emu, rom):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
     expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill",
-           "more", "wc", "hexdump", frames=120)
+           "more", "wc", "hexdump", "lsmem", "lmon", frames=120)
     # one line for each file, with its size in 10 columns
     build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill", "more", "wc", "hexdump")
+    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill", "more", "wc", "hexdump",
+             "lsmem", "lmon")
     sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
              *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
     expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
@@ -662,6 +664,11 @@ def kill_tasks(emu, shell):
         emu.call("advance_frame", frames=1 + 6 * n)
         other("KILL")
         check("KILL of a program that is loaded")
+    prepare("kill 2a 0")
+    shell.keyboard.type("lmon\r")      # it has its own signal mask
+    emu.call("advance_frame", frames=150)
+    other("KILL")
+    check("KILL of lmon")
     for n in range(6):
         shell.keyboard.type("hold\r")
         emu.call("advance_frame", frames=90 + 7 * n)
@@ -802,6 +809,100 @@ def filter_programs(emu, shell, files, check, size):
         shell.keyboard.press("space")
     shell.prompt("more")
     shell.run("more b:no", "", "b:no:FILE NOT FOUND")
+
+
+def monitor_programs(emu, shell, files, check, disk_size):
+    """lsmem and lmon. Nothing may be longer than a row of the console."""
+    def output(command, title):
+        """The rows behind a title. Some start with a #, so Shell.run can not find them."""
+        shell.keyboard.type(command + "\r")
+        rows = shell.prompt(command)
+        if title not in rows:
+            raise TestFailure(f"{command!r} prints {rows}, expected {title!r}")
+        return rows[rows.index(title) + 1:-1]
+
+    number = lambda text: int(text, 16)
+    *chain, task = output("lsmem -c", "Memory chain")[1:]
+    if task != "0:2A lsmem":
+        raise TestFailure(f"lsmem -c ends with {task!r}")
+    blocks = []
+    for n, row in enumerate(chain):
+        index, address, following, block, size, *owner = row.split()
+        if number(index) != n or number(block) != number(address) + 8 or owner[0] not in ("2A", "-"):
+            raise TestFailure(f"lsmem -c prints {row!r}")
+        blocks.append((number(address), number(size), "0" if owner[0] == "2A" else "-"))
+        if (end := number(block) + number(size)) != (0x8000 if following == "FFFF" else number(following)):
+            raise TestFailure(f"the block in {row!r} ends at {end:04X}")
+
+    stats = output("lsmem", "Memory statistics")[1:-1]
+    used = [size for _, size, owner in blocks if owner == "0"]
+    zero_page = number(stats[0].split()[1])
+    if stats[0] != f"0 {zero_page:02X} {len(used):02X} {min(used):04X} {max(used):04X} {sum(used):04X}":
+        raise TestFailure(f"lsmem prints {stats}, the blocks are {blocks}")
+
+    def char(page):
+        """A page is part of the first block that does not end before it."""
+        if page < blocks[0][0] >> 8:
+            return "#"
+        return next((owner for address, size, owner in blocks if page <= (address + size) >> 8), "#")
+
+    def check_map(rows, what):
+        text = ""
+        for n, row in enumerate(rows):
+            if not re.fullmatch(f"{n:X}0 [-#0]{{8}} [-#0]{{8}}", row):
+                raise TestFailure(f"lsmem {what} prints {row!r} in row {n}")
+            text += row[3:].replace(" ", "")
+        if len(text) != 256:
+            raise TestFailure(f"lsmem {what} prints {len(rows)} rows")
+        return text
+
+    seen = check_map(output("lsmem -m", "Memory map (approx. per block)")[:-1], "-m")
+    if seen != (expected := "".join(map(char, range(256)))):
+        raise TestFailure(f"lsmem -m prints {seen}, expected {expected}")
+    if (seen := check_map(output("lsmem -z", "Zeropage map (per byte)")[:-1], "-z").count("0")) != zero_page:
+        raise TestFailure(f"lsmem -z shows {seen} bytes of the zero page, lsmem {zero_page}")
+
+    def monitor(command, *expected, key=None):
+        """Types a command, and compares what is between it and the next prompt."""
+        shell.keyboard.type(command + "\r")
+        if key:
+            emu.call("advance_frame", frames=100)
+            shell.keyboard.press(key)
+        before = None
+        for _ in range(60):
+            rows = [row for row in console(emu, 20)[0] if row]
+            if rows[-1] == ">" and rows == before:      # other rows start with a > too
+                break
+            before = rows
+        else:
+            raise TestFailure(f"no prompt of lmon after {command!r}, the last rows are {rows[-3:]}")
+        if not key and rows[-len(expected) - 1:-1] != list(expected):
+            raise TestFailure(f"{command!r} in lmon prints {rows[-len(expected) - 3:-1]}, expected {expected}")
+
+    monitor("lmon", "   PC  AC XR YR SP   NV1BDIZC", ">+0000 00 00 00 79  %00000000")
+    shell.keyboard.press("stop")        # does nothing here, and must not end the output of M
+    monitor("o 7c00 7c10 41", ">o 7c00 7c10 41")        # without the last address
+    monitor(", 7c04 0 7f 80 c2\r", ">, 7c04 0 7f 80 c2", ">,7C08")
+    monitor("m 7c00 7c0f", ">,7C00 41 41 41 41:AAAA", ">,7C04 00 7F 80 C2:.\x7f.B",
+            ">,7C08 41 41 41 41:AAAA", ">,7C0C 41 41 41 41:AAAA")
+    monitor("a 7c00 ldy (20),y", ">a 7c00 ldy (20),y ?")        # there is no such instruction
+    monitor("a 7c00 lda #2a\rldx #1\rsta 7c10,x\rbne 7c09\rrts\r", ">;7C00 LDA #$2A", ">;7C02 LDX #$01",
+            ">;7C04 STA $7C10,X", ">;7C07 BNE $7C09", ">;7C09 RTS", ">;7C0A")
+    monitor("d 7c00 7c0a", ">;7C00 LDA #$2A", ">;7C02 LDX #$01", ">;7C04 STA $7C10,X", ">;7C07 BNE $7C09",
+            ">;7C09 RTS")
+    monitor("g 7c00", ">g 7c00")
+    monitor("r", "   PC  AC XR YR SP   NV1BDIZC", ">+0000 2A 01 00 79  %00110000")
+    monitor("b 7c11", ">,7C11 %00101010")
+    monitor("=1000*3", "$0BB8,3000,0000101110111000")
+    monitor("s \"b:x\" 7c00 7c10", ">s \"b:x\" 7c00 7c10 ?")       # lmon can not use files
+    monitor("d e000 f000", key="stop")
+    shell.run("x")
+    # the same for COPY: the new file is complete when the prompt comes
+    length = 8193 if disk_size > 65536 else 3000
+    shell.keyboard.press("stop")
+    shell.run(f"copy f{length} b:copy", "")
+    files["copy"] = content(length)
+    check("STOP before COPY")
 
 
 def run_disk(emu, rom):
@@ -1021,6 +1122,7 @@ def run_disk(emu, rom):
     shell = restart(image)
     filter_programs(emu, shell, files, check, size)
     check("more, wc and hexdump")
+    monitor_programs(emu, shell, files, check, size)
 
     # A full disk: the file ends where the last block does
     image = RamDisk(size)

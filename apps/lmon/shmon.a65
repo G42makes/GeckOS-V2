@@ -96,7 +96,11 @@ IGNORESIGN ="-"
 #ifndef SHORTLINE
           lda #16
 #else
+#ifdef NARROW
+          lda #4
+#else
           lda #8
+#endif
 #endif
           STA ABPZ
           lda #<M0TXT
@@ -110,6 +114,7 @@ MXL
           JSR CRLFOUT:LDA #MESSAGE
           JSR SEROUT
           JSR MLINEIN:bcs termmon
+	  jsr SERBRK		; forget a STOP from before the command
 linex     jsr CHRGOT:beq MXL:bne mx1
 MO0       jsr CHRGET:beq MXL
 mx1       CMP #MESSAGE:BEQ MO0

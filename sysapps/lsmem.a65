@@ -34,6 +34,19 @@
 #define LM_FL           7       /* 0 = free, 1 = in use */
 #define LM_SLEN         8       /* length of struct */
 
+; with CONSOLE_COLS in lib6502.i65 the maps and the task list fit a console with 32 columns
+#ifdef CONSOLE_COLS
+#if CONSOLE_COLS < 42
+#define	NARROW
+#endif
+#endif
+
+#ifdef NARROW
+#define	ROWMASK		$0f	/* bytes or blocks in a row of the maps */
+#else
+#define	ROWMASK		$1f
+#endif
+
 main	.(
 	.zero
 argp	.word 0
@@ -84,10 +97,17 @@ usagetxt
 	.asc 13,10, " lsmem [options]"
 	.asc 13,10, "Print memory usage information"
 	.asc 13,10, "Options:"
+#ifdef NARROW
+	.asc 13,10, " -z  zero page map"
+	.asc 13,10, " -m  memory map"
+	.asc 13,10, " -c  memory block chain"
+	.asc 13,10, " -s  statistics (default)"
+#else
 	.asc 13,10, " -z      Print zeropage usage details"
 	.asc 13,10, " -m      Print memory usage details"
 	.asc 13,10, " -c      Print memory block chain"
 	.asc 13,10, " -s      Print memory statistics (default)"
+#endif
 	.asc 13,10,0
 
 zerohdr	
@@ -128,7 +148,7 @@ do_zero	.(
 
 	lda #0
 loop	sta cnt
-	and #$1f
+	and #ROWMASK
 	bne next
 	jsr crlfout
 	lda cnt
@@ -171,7 +191,7 @@ n2	lda cnt
 	clc
 	adc #4
 	bne loop
-	rts
+	jmp crlfout
 	.)
 
 ; -------------------------------------------
@@ -291,7 +311,7 @@ endp	.word 0
 	jsr set_endp
 
 loop	lda cnt
-	and #$1f
+	and #ROWMASK
 	bne next
 	jsr crlfout
 	lda cnt
@@ -349,7 +369,7 @@ doprev	lda prev
 doinc
 	inc cnt
 	bne loop
-	rts
+	jmp crlfout
 set_endp
 	ldy #LM_LEN
 	lda (p),y
@@ -650,9 +670,14 @@ nexttask
 
 	inc tmp	
 	lda tmp
+#ifdef NARROW
+	lsr
+	bcs nocrlf
+#else
 	and #3	
 	cmp #3
 	bne nocrlf
+#endif
 	jsr crlfout
 nocrlf
 	ldx tmp
@@ -663,7 +688,12 @@ done	; free semaphore / sendbuf
 	jsr VSEM
 	
 	lda tmp
+#ifdef NARROW
+	lsr
+	bcc nocrlf2
+#else
 	beq nocrlf2
+#endif
 	jsr crlfout
 nocrlf2	rts
 	.)
