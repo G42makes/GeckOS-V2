@@ -7,7 +7,7 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a file server with two drives. Drive `a:` is in the cartridge ROM
-and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm` and `mv`. Drive `b:` is in the
+and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv` and `edit`. Drive `b:` is in the
 cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
@@ -114,7 +114,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   have to fail without leaving anything behind.
 | disk | _geckos.nes_ with more files on `a:`, to test drive `b:`. After each step, the
   test reads the RAM and compares all files, the directory and the free blocks with what
-  has to be there. It needs 64 KB of RAM.
+  has to be there. It also types random keys into `edit`, and compares the screen and the file
+  with what they should be. It needs 64 KB of RAM.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -455,6 +456,7 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
 | COPY readme b:x, RENAME b:x b:y, DEL b:y | copy, rename and delete files
 | ls, cat readme, ps, lsh, color, rm b:x, mv b:x b:y | run the `lib6502` programs from the ROM file system.
   `ls -l` also prints the sizes.
+| edit b:x | change a text file, see EDITOR
 | LOGOFF | start the shell again
 |===
 
@@ -477,6 +479,40 @@ Commands that write to drive `a:` fail, as it is read-only.
 
 The console works in line mode. The cursor keys move freely on the screen, and RETURN
 sends the line with the cursor. So an earlier command can be changed and run again.
+
+== EDITOR
+`edit b:note` opens the file _note_, or starts a new one. `edit` alone asks for a name when
+the text is saved. The last row shows the name, and a `*` if there is something to save.
+
+[cols="1,1,3"]
+|===
+| F1 | | show the keys
+| F2 | control-S | save
+| | control-W | save with another name
+| F3 | control-K | cut the line
+| F4 | control-U | insert the line that was cut last, as often as you like
+| F5, F6 | | page up and down
+| F7 | control-Q, STOP | quit, asks if there are changes
+| HOME | control-A | start of the line
+| shift-HOME | control-E | end of the line
+| DEL | | delete to the left
+| shift-DEL | | delete the character under the cursor
+|===
+
+* Lines longer than 32 characters go on in the next row.
+* A text can have about 2600 characters, as it shares the 8 KB RAM bank of the task with the
+  program. `edit` does not open a larger file. With 8 KB of cartridge RAM there is no space for
+  the program itself, and it gives ` ?`.
+* Saving writes _edit.tmp_, reads it again to compare it, and then replaces the old file by it. So
+  the old file stays if the drive is full, but there has to be space for both. After a reset
+  in the last moment of saving, the text can be in _edit.tmp_: rename it before using
+  `edit` again, which deletes it.
+* A file keeps the kind of line ends that its first line has. New files have CR and LF.
+* Bytes that are no text are shown in reverse, and are saved as they were, except CR and LF.
+* Control-Z suspends a program, and the start shell can not continue it. Text that was not
+  saved is lost then.
+* It is made for the console of the NES, with 28 rows of 32 characters, but only uses `lib6502`. The
+  source is _arch/nes/romfs/edit.a65_.
 
 === Keys in the emulator
 Mesen connects the Family BASIC keyboard by itself, and maps it to a PC keyboard with
