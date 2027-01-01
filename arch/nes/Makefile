@@ -12,7 +12,7 @@
 
 MAPPER ?= fme7
 PRGRAM ?= 512
-GECKOS_PRGROM ?= 64
+GECKOS_PRGROM ?= 128
 FSROM_BANKS = $(shell echo $$(( $(GECKOS_PRGROM) / 8 - 4 )))
 TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
@@ -104,8 +104,10 @@ $(BUILD)/romfs/ls: ../../apps/file/ls.a65 ../../apps/common.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/rm $(BUILD)/romfs/mv: $(BUILD)/romfs/%: ../../apps/file/%.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../apps/file && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 $*.a65 -o $(abspath $@))
 
-$(BUILD)/romfs/cat: ../../apps/filter/cat.a65 ../../apps/filter/loop.a65 ../../apps/common.a65 | $(BUILD)/romfs
-	(cd ../../apps/filter && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 cat.a65 -o $(abspath $@))
+FILTERS = $(BUILD)/romfs/cat $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump
+
+$(FILTERS): $(BUILD)/romfs/%: ../../apps/filter/%.a65 ../../apps/filter/loop.a65 ../../apps/common.a65 include/lib6502.i65 | $(BUILD)/romfs
+	(cd ../../apps/filter && xa -k -XMASM -I../../arch/nes/include -I../../include -I../.. -R -LLIB6502 $*.a65 -o $(abspath $@))
 
 $(BUILD)/romfs/ps $(BUILD)/romfs/kill: $(BUILD)/romfs/%: ../../sysapps/%.a65 ../../apps/common.a65 | $(BUILD)/romfs
 	(cd ../../sysapps && xa -XCA65 -I../arch/nes/include -I../include -I.. -R -LLIB6502 -LOSA2KERNEL $*.a65 -o $(abspath $@))
@@ -116,7 +118,7 @@ $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/color $(BUILD)/romfs/edit: $(BUILD)/romfs/%: romfs/%.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit $(BUILD)/romfs/kill
+ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/edit $(BUILD)/romfs/kill $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump
 
 $(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)

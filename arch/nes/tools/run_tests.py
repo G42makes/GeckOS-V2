@@ -274,10 +274,10 @@ def run_geckos(emu, rom):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
     expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill",
-           frames=120)
+           "more", "wc", "hexdump", frames=120)
     # one line for each file, with its size in 10 columns
     build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill")
+    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill", "more", "wc", "hexdump")
     sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
              *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
     expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
@@ -686,6 +686,119 @@ def kill_tasks(emu, shell):
             raise TestFailure(f"{command!r} prints {rows}, expected {error!r}")
 
 
+def console_rows(text):
+    """The rows that the console makes of a text. It goes to the next row after column 32."""
+    rows, column = [""], 0
+    for char in text:
+        if char == "\r":
+            column = 0
+        elif char == "\n":
+            rows.append("")
+        else:
+            rows[-1] = rows[-1][:column].ljust(column) + char + rows[-1][column + 1:]
+            column += 1
+            if column == CON_COLS:
+                rows.append("")
+                column = 0
+    return [row.rstrip() for row in rows]
+
+
+def filter_texts():
+    """Files for more, wc and hexdump."""
+    lines = [f"{n} " + "word " * (n % 9) + "x" * (n % 5) for n in range(70)]
+    lines[10], lines[11], lines[40] = "y" * CON_COLS, "z" * (CON_COLS + 5), ""
+    # the last LF of the first page is the last byte of the buffer with 128 bytes
+    page = ["ab"] * 26 + ["c" * 22] + ["more"] * 30     # 26 * 4 + 24 = 128
+    return {"text": "\r\n".join(lines) + "\r\n", "page": "\r\n".join(page) + "\r\n",
+            "cr": "one\rtwo three\r", "open": "a  bc\td\n\nend", "none": ""}
+
+
+def hexdump(data, width):
+    """What hexdump prints, in the short form for the console or with 16 bytes in a row."""
+    text = ""
+    for start in range(0, len(data), width):
+        row = data[start:start + width]
+        printed = "".join(chr(byte & 127) if 32 <= byte & 127 < 127 else "." for byte in row)
+        if width == 8:
+            values = " ".join(row[n:n + 4].hex().ljust(8) for n in (0, 4))
+            text += f"{start:04X} {values}".upper() + f"  {printed}\r\n"
+        else:
+            values = "".join(f" {byte:02X}" for byte in row).ljust(48)
+            text += f".{start:04X}{values}  {printed}\r\n"
+    return text.encode()
+
+
+def filter_programs(emu, shell, files, check):
+    """more, wc and hexdump with the files of filter_texts on drive b:."""
+    texts = filter_texts()
+
+    def count(text):
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").count("\n")
+        return lines, len(text.split()), len(text)
+
+    def numbers(values):
+        return "".join(f" {value}" for value in values)
+
+    for name, text in texts.items():
+        shell.run(f"wc b:{name}", "", f"{numbers(count(text))} b:{name}")
+    names = ["cr", "open", "cr", "text"]
+    shell.run("wc " + " ".join(f"b:{name}" for name in names), "",
+              *(f"{numbers(count(texts[name]))} b:{name}" for name in names),
+              numbers(sum(values) for values in zip(*(count(texts[name]) for name in names))))
+    shell.run("cat b:text | wc", "", numbers(count(texts["text"])))
+    shell.run("wc b:no", "", "b:no:FILE NOT FOUND")
+
+    for option, width in (("", 8), ("-l ", 16)):
+        for name, data in (("f257", content(257)), ("f3000", content(3000))):
+            shell.run(f"hexdump {option}{name} > b:hex", "")
+            files["hex"] = hexdump(data, width)
+            check(f"hexdump {option}{name}")
+            shell.run("rm b:hex", "")
+            del files["hex"]
+    shell.run("hexdump f63", "", *hexdump(content(63), 8).decode().splitlines())
+
+    def page(what):
+        """Waits for the prompt of more, returns the rows above it."""
+        for _ in range(60):
+            rows = console(emu, 10)[0]
+            if rows[-1] == "<PRESS KEY>":
+                return console(emu, 15)[0][:-1]     # as in Shell.prompt
+        raise TestFailure(f"{what}: more does not wait, the last rows are {rows[-3:]}")
+
+    size = CON_ROWS - 1
+    for command, name in (("more b:text", "text"), ("more b:page", "page"), ("cat b:text | more", "text")):
+        rows = console_rows(texts[name])
+        shell.keyboard.type(command + "\r")
+        for start in range(0, len(rows) - size, size):
+            if (seen := page(command)) != rows[start:start + size]:
+                raise TestFailure(f"{command!r} shows {seen}, expected {rows[start:start + size]}")
+            shell.keyboard.press("space" if start else "return")
+        seen = shell.prompt(command)
+        rest = [row for row in rows[start + size:] if row]
+        if rest and seen[-len(rest) - 1:-1] != rest:
+            raise TestFailure(f"{command!r} ends with {seen}, expected {rest}")
+    # The shell has to get lines again. In the third case cat has ended before STOP
+    for command, key in (("more b:text", "q"), ("more b:text", "stop"), ("cat b:cr | more -L 1", "stop"),
+                         ("cat b:text | more", "q")):
+        shell.keyboard.type(command + "\r")
+        if command.endswith("1"):
+            emu.call("advance_frame", frames=200)
+        else:
+            page(command)
+        shell.keyboard.press(key)
+        shell.prompt(key)
+        shell.run("ls readme", "", "rom", "readme")
+    shell.run("more readme", "", "GeckOS for the NES (drive a:)")
+    shell.keyboard.type("more readme b:open\r")
+    for name in ("readme", "b:open"):
+        emu.call("advance_frame", frames=100)
+        if (seen := [row for row in console(emu)[0] if row])[-1] != f"## NEXT FILE: {name}":
+            raise TestFailure(f"more with two files shows {seen[-3:]}")
+        shell.keyboard.press("space")
+    shell.prompt("more")
+    shell.run("more b:no", "", "b:no:FILE NOT FOUND")
+
+
 def run_disk(emu, rom):
     """Uses drive b: and compares its RAM with what has to be there."""
     size = ram_size(rom)
@@ -894,6 +1007,15 @@ def run_disk(emu, rom):
         files["long"] = content(8193)
         emu.call("advance_frame", frames=600)
         check("STOP while copying")
+
+    image = RamDisk(size)
+    files.clear()
+    for name, text in filter_texts().items():
+        files[name] = text.encode()
+        image.add(name, files[name])
+    shell = restart(image)
+    filter_programs(emu, shell, files, check)
+    check("more, wc and hexdump")
 
     # A full disk: the file ends where the last block does
     image = RamDisk(size)
