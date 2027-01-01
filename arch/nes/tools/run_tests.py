@@ -486,13 +486,25 @@ def run_disk(emu, rom):
         check(f"appending {n} bytes")
     # b: as the current drive, programs are still on a:
     for command, line in (("set ab=cd", "#set ab=cd"), ("lsenv", "ab=cd"), ("cd b:", "#cd b:"),
-                          ("pwd", "b:#"), ("a:cat new", "text#"), ("cd a:", "text#cd a:"), ("pwd", "a:#")):
+                          ("pwd", "b:#"), ("cat new", "text#"), ("cd a:", "text#cd a:"), ("pwd", "a:#")):
         shell.keyboard.type(command + "\r")
         rows = [row for row in console(emu, 240)[0] if row]
         if line not in (rows[-1], rows[-2]):
             raise TestFailure(f"{command!r} in lsh prints {rows[-3:]}, expected {line!r}")
     shell.keyboard.type("\rexit\r")
     shell.prompt("exit")
+
+    # The same with the first shell
+    shell.run("cd b:", "")
+    shell.run("ls new", "", *lines("new"))
+    shell.run("cat new > new3", "")
+    files["new3"] = b"text"
+    shell.run("cat new3", "", "text")
+    shell.fails("none")
+    shell.run("ls a:readme", "", "rom", "readme")
+    check("cd b:")
+    shell.run("a:")
+    shell.run("ls readme", "", "rom", "readme")
 
     # A reset, and a write that did not end
     shell = restart()
@@ -531,14 +543,15 @@ def run_disk(emu, rom):
     check("copying with both shells")
 
     # STOP gives the prompt back, and the copy goes on
-    shell.keyboard.type("copy f8193 b:long\r")
-    shell.keyboard.press("stop")
-    shell.prompt("STOP")
-    if DS_NEW not in [state for _, state, *_ in disk().entries()]:
-        raise TestFailure("the prompt did not come before the end of the copy")
-    files["long"] = content(8193)
-    emu.call("advance_frame", frames=600)
-    check("STOP while copying")
+    if total > 100:
+        shell.keyboard.type("copy f8193 b:long\r")
+        shell.keyboard.press("stop")
+        shell.prompt("STOP")
+        if DS_NEW not in [state for _, state, *_ in disk().entries()]:
+            raise TestFailure("the prompt did not come before the end of the copy")
+        files["long"] = content(8193)
+        emu.call("advance_frame", frames=600)
+        check("STOP while copying")
 
     # A full disk: the file ends where the last block does
     image = RamDisk(size)

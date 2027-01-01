@@ -538,11 +538,31 @@ endnam    stx LZEI
 ;          sta PCBUF+FORK_ADDR+1
 
 	jsr GETSTR
-	bcc lbeyx
+	bcs nostr
+	stx PCBUF+FORK_PAR
+#ifdef LIB_SHELLPATH
+	ldy #0			; the program gets the path of the shell
+	lda pdrv
+	jsr PUTC
+path1	iny
+	lda pdrv,y
+	jsr PUTC
+	bcs longcwd		; nobody reads yet, so it has to fit
+	cmp #0
+	bne path1
+#endif
+	jmp lbeyx
+#ifdef LIB_SHELLPATH
+longcwd	jsr FRESTR
+#endif
+nostr	ldx #SEM_SENDBUF
+	jsr VSEM
 	jmp lbey
 lbeyx
-	stx PCBUF+FORK_PAR
 	txa
+#ifdef LIB_SHELLPATH
+	ora #$80		; the path is in the stream
+#endif
           ldx tplen
 ;.byt 2
 	jsr mon_forkto		; returns OS/A PID in XR
@@ -1383,7 +1403,7 @@ pagetxt   .asc "^M^J<TASTE>",0
           .(
 	.data
 ekz       .byt 0
-pdrv      .byt 0
+&pdrv     .byt 0
 pfad      .byt 0
 #ifndef NOSH
 	  .dsb MAXLEN	; path

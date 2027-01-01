@@ -464,9 +464,9 @@ A ` ?` after the command means that it failed, or that there is no such program.
 In `lsh`, `exit` ends the shell. `logoff` is not a command there and gives
 `FILE NOT FOUND`.
 
-`cd b:` in the start shell only changes the drive for its own commands, such as DIR. Programs
-such as `ls` still use `a:` there. In `lsh` it also is for programs. As these are searched on
-the current drive too, use `a:ls` then.
+`cd b:` changes the current drive in both shells, also for the programs that they start. In the
+start shell `b:` alone does the same. A program that is not on the current drive is
+searched on `a:`, so `ls` still works then. `LIB_PROGDRIVE` in _arch/nes/config.i65_ is that drive.
 
 Loading a program takes just under a second, and `lsh` two seconds. The cursor goes to
 the next line at once. STOP does nothing during that time. Do not KILL a task
@@ -562,7 +562,9 @@ upstream pull requests:
   They print them now and return the error code.
 * `899a292` -- `sysapps/mon/shdir.a65`: COPY did not wait for the end of the copy, and showed no error
   if it failed, as with a full disk.
-* Not fixed yet: `cd` in the shell of `sysapps/mon` has no effect on the programs that it starts.
+* `3c9d681` -- `sysapps/mon`, `lib6502/libexec.a65`: `cd` in the shell had no effect on the
+  programs that it starts. This needs `LIB_SHELLPATH`, as `cbm8x96` and `csa65` have no room for it. If
+  no stream was free for a new program, the shell also kept the lock of the send buffer.
 * Not fixed yet: KILL, while a program is loaded, leaves the lock of the loader set.
 
 == SEE ALSO

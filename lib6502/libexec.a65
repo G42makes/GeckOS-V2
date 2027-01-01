@@ -133,7 +133,9 @@ l1	sta PCBUF,x
 &&mon_forkto_i			; this is a ROM entry for the monitor
 				; ac = comm stream, xr = length of fork
 				; struct in PCBUF. First byte of filename
-				; is comm stream
+				; is comm stream. With LIB_SHELLPATH, bit 7 of
+				; ac is set if the drive and path are already
+				; in that stream
 	ldy #0
 	pha
 
@@ -175,6 +177,9 @@ ferr
 	pla
 	tay
 	pla
+#ifdef LIB_SHELLPATH
+	and #$7f
+#endif
 	tax
 	jsr FRESTR
 	tya
@@ -182,6 +187,10 @@ ferr
 	rts
 ok	
 	pla			; stream number
+#ifdef LIB_SHELLPATH
+	cmp #$80		; C=1: the path is there, keep that until it is used
+	and #$7f
+#endif
 	sta zth
 	stx zth+1		; new PID
 
@@ -192,13 +201,20 @@ ok
 
 	lda #0
 	ldx zth
+#ifdef LIB_SHELLPATH
+	bcs emptyenv
+#endif
 	jsr eputc	; empty path (drive byte + zero-length path)
 	jsr eputc
+emptyenv
 	jsr eputc	; empty environment
 	jsr eputc
 ;.byt 2
 	jmp l2
 initd
+#ifdef LIB_SHELLPATH
+	bcs copyenv
+#endif
 	ldy #LT_PATH
 	lda (zta),y
 	ldx zth
@@ -210,7 +226,7 @@ ll	iny
 	cmp #0
 	bne ll
 
-	; copy env to communication stream 
+copyenv	; copy env to communication stream
 
 	lda zth
 	tax
@@ -583,6 +599,41 @@ c0	lda (zth),y
 
 	ldx #0
 	jsr fopen2	; like fopen2, does not release PCBUF
+#ifdef LIB_PROGDRIVE
+	bcc found
+	cmp #E_FNOFIL
+	sec
+	bne found
+
+	ldy #LT_PATH	; not there: change to the program drive
+	lda (zta),y
+	pha
+	lda #LIB_PROGDRIVE
+	sta (zta),y
+	iny
+	lda (zta),y
+	pha
+	lda #0
+	sta (zta),y
+	jsr cmdpars	; the name in PCBUF is lost
+	sta zth
+	sty zth+1
+	ldx #OPEN_RD
+	jsr fopen2
+	php
+	sta zth
+	stx zth+1
+	plp
+	pla		; and back, C is kept
+	ldy #LT_PATH+1
+	sta (zta),y
+	dey
+	pla
+	sta (zta),y
+	lda zth
+	ldx zth+1
+found
+#endif
 
 	jsr freepcbuf
 
