@@ -7,8 +7,8 @@ nes - describes the GeckOS port to the NES and Famicom
 == DESCRIPTION
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a file server with two drives. Drive `a:` is in the cartridge ROM
-and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv` and `edit`. Drive `b:` is in the
-cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
+and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv`, `edit` and `kill`. Drive `b:` is in
+the cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -115,7 +115,8 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 | disk | _geckos.nes_ with more files on `a:`, to test drive `b:`. After each step, the
   test reads the RAM and compares all files, the directory and the free blocks with what
   has to be there. It also types random keys into `edit`, and compares the screen and the file
-  with what they should be. It needs 64 KB of RAM.
+  with what they should be. It ends programs with KILL, STOP and `kill` at many points, also while
+  they are loaded, and checks that no lock, stream or zero page is left over. It needs 64 KB of RAM.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -449,8 +450,11 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
 | INFO | list of the tasks and their threads. The columns are the task ID, name,
   state, number of threads, RAM bank, parent and end of the RAM. For threads they
   are ID, state, stack pointer and three parameters, all in hex.
-| KILL 0E 0 | end the task 0E with return code 0. The screen of a shell that was
-  killed stays unused until the next reset.
+| KILL 2A 0 | end the task 2A. `lib6502` programs free what they use and return $ff. Others, like the
+  shells, are ended at once with the return code 0. The screen of a shell that was killed stays unused
+  until the next reset.
+| a:kill 2A, a:kill -BRK 2A | the program `kill`, which can also send other signals: `-BRK` (as STOP),
+  `-USR1`, `-USR2`, `-CONT` and `-SUSPEND`. Without the `a:` it is the command above, except in `lsh`.
 | GETSTR, FRESTR 04 | get a stream, or free stream 04
 | DIR, DIR b:, TYPE readme | list files on a drive, or print a file
 | COPY readme b:x, RENAME b:x b:y, DEL b:y | copy, rename and delete files
@@ -471,9 +475,8 @@ start shell `b:` alone does the same. A program that is not on the current drive
 searched on `a:`, so `ls` still works then. `LIB_PROGDRIVE` in _arch/nes/config.i65_ is that drive.
 
 Loading a program takes just under a second, and `lsh` two seconds. The cursor goes to
-the next line at once. STOP does nothing during that time. Do not KILL a task
-while its program is loaded: the library stays locked, and no other program can be loaded
-until the next reset.
+the next line at once. STOP does nothing during that time, and KILL
+ends the program as soon as it is loaded.
 
 Commands that write to drive `a:` fail, as it is read-only.
 
@@ -601,7 +604,15 @@ upstream pull requests:
 * `3c9d681` -- `sysapps/mon`, `lib6502/libexec.a65`: `cd` in the shell had no effect on the
   programs that it starts. This needs `LIB_SHELLPATH`, as `cbm8x96` and `csa65` have no room for it. If
   no stream was free for a new program, the shell also kept the lock of the send buffer.
-* Not fixed yet: KILL, while a program is loaded, leaves the lock of the loader set.
+* `nes/kill` -- `kernel/tasks.a65`, `lib6502`: KILL left the locks of the library, the zero page and the
+  streams of the open files of a program. After a KILL while a program was loaded, no other could
+  be loaded. STOP could also end a program that had a lock. With `KILL_SIGNAL` in _config.i65_, KILL sends
+  `SIG_KILL` to programs that use the library, and they end themselves as soon as they have no
+  lock. Other ports have to define it, as it needs space in the library.
+* `nes/kill` -- `kernel/tasks.a65`: a signal for a task without a signal handler cleared the signals of
+  the task that ran before, instead of its own.
+* `nes/kill` -- `sysapps/kill.a65`: a PID that does not exist was accepted, and could damage another task.
+  Errors gave the return code 0.
 
 == SEE ALSO
 link:build.7.adoc[build(7)],

@@ -273,10 +273,11 @@ def run_geckos(emu, rom):
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", frames=120)
+    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill",
+           frames=120)
     # one line for each file, with its size in 10 columns
     build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit")
+    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill")
     sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
              *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
     expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
@@ -615,6 +616,76 @@ def edit_files(shell, files, check):
     check("removing the files of edit")
 
 
+def kill_tasks(emu, shell):
+    """Ends programs from the other shell. They have to free everything that they use."""
+    def state():
+        streams = shell.run("getstr")[-1]
+        shell.run("frestr " + streams.split("=")[-1])
+        zero_page = emu.call("read_memory", type="nesInternalRam", address=0x7C0, length=64,
+                             format="bytes")["bytes"]        # LIBZMEM in config.i65
+        locks = emu.call("read_memory", type="nesInternalRam", address=3, length=1,
+                         format="bytes")["bytes"]            # zen+1 in libdef.a65
+        return streams, zero_page, locks
+
+    def other(command):
+        """Runs a command in the other shell, which has it typed already."""
+        shell.keyboard.press("f8")
+        shell.keyboard.press("return")
+        rows = shell.prompt(command)
+        shell.keyboard.press("f8")
+        return rows
+
+    def prepare(command):
+        shell.keyboard.press("f8")
+        shell.prompt("F8")
+        shell.keyboard.type(command)
+        shell.keyboard.press("f8")
+        shell.prompt("F8")
+
+    def check(what):
+        shell.prompt(what)
+        if (seen := state()) != before:
+            raise TestFailure(f"after {what} there is {seen}, before {before}")
+        shell.run("ls readme", "", "rom", "readme")
+
+    shell.run("ls readme", "", "rom", "readme")
+    before = state()
+    for n in range(8):
+        prepare("kill 2a 0")
+        shell.keyboard.type("hold\r")
+        emu.call("advance_frame", frames=90 + 7 * n)
+        other("KILL")
+        check("KILL of hold")
+    for n in range(6):
+        prepare("kill 2a 0")
+        shell.keyboard.type("edit\r")
+        emu.call("advance_frame", frames=1 + 6 * n)
+        other("KILL")
+        check("KILL of a program that is loaded")
+    for n in range(6):
+        shell.keyboard.type("hold\r")
+        emu.call("advance_frame", frames=90 + 7 * n)
+        shell.keyboard.press("stop")
+        check("STOP")
+
+    # The program kill. The shell has a KILL command, and a drive in front of the name avoids that
+    for command in ("a:kill 2a", "a:kill -9 2a", "a:kill -BRK 2a", "a:kill -SUSPEND 2a\ra:kill 2a"):
+        # hold could be suspended while it has the send buffer, which kill needs too
+        shell.keyboard.type("cat\r" if "SUSPEND" in command else "hold\r")
+        emu.call("advance_frame", frames=100)
+        shell.keyboard.press("f8")
+        for part in command.split("\r"):
+            shell.prompt("F8")
+            shell.run(part, "")
+        shell.keyboard.press("f8")
+        check(command)
+    for command, error in (("a:kill", "Usage: kill [signal] PID"), ("a:kill 5", "Illegal PID: 5"),
+                           ("a:kill ff", "Illegal PID: ff"), ("a:kill 2b", "Illegal PID: 2b"),
+                           ("a:kill 38", "Illegal PID: 38"), ("a:kill -x 2a", "Illegal signal: -x")):
+        if error not in (rows := shell.run(command)):
+            raise TestFailure(f"{command!r} prints {rows}, expected {error!r}")
+
+
 def run_disk(emu, rom):
     """Uses drive b: and compares its RAM with what has to be there."""
     size = ram_size(rom)
@@ -665,6 +736,7 @@ def run_disk(emu, rom):
     shell = Shell(emu)
     check("the start")
     shell.run("ls b:", "", *lines())
+    kill_tasks(emu, shell)
 
     # Contents
     for n in small:

@@ -416,6 +416,30 @@ suicide	  ldx actTask
 	  tya			; ac = return code
 	  jmp k1
 &kkill	  jsr memsys
+#ifdef KILL_SIGNAL
+	  ; a program that handles SIG_KILL ends itself, to free what it uses
+	  .(
+	  cpx actTask
+	  beq now
+	  tay
+	  lda taskTab + TT_SIGMASK,x
+	  and #SIG_KILL
+	  beq now1
+	  lda taskTab + TT_STATUS,x
+	  cmp #TTS_FREE
+	  beq now1
+	  cmp #TTS_DEAD
+	  beq now1
+	  lda #SIG_KILL
+	  jsr dosig
+	  lda #TTS_RUN			; it can be suspended
+	  sta taskTab + TT_STATUS,x
+	  lda #E_OK
+	  clc
+	  jmp memtask
+now1	  tya
+now	  .)
+#endif
 k1 	  .(
 	  sta taskTab2 + TT_RETCODE,x
 	  stx div2		; XR / div2 is taskID of task to be killed
@@ -1420,9 +1444,9 @@ sigrdy	.(
 	jsr push
 	pla
 	jsr push
-&clear	lda #0
+	lda #0
 	ldx actTask
-	sta taskTab + TT_SIGPEND,x
+&clear	sta taskTab + TT_SIGPEND,x	; no handler: AC=0, XR=task, which is not actTask yet
 &rtsad	rts
 	.)
 

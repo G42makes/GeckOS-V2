@@ -144,6 +144,12 @@ openmode .byt 0
 	.text
 
 &&Fopen	
+#ifdef KILL_SIGNAL
+	jsr sigoff
+	jsr fopen1
+	jmp sigon
+fopen1
+#endif
 	sta zth
 	sty zth+1
 
@@ -914,6 +920,12 @@ gcerr	ldy zth+1
 /****************************************************************************/
 
 &Pipe	.(
+#ifdef KILL_SIGNAL
+	jsr sigoff
+	jsr pipe1
+	jmp sigon
+pipe1
+#endif
 	jsr GETSTR
 	bcc ok
 	rts
@@ -1423,6 +1435,12 @@ fderror lda #E_NOFILE
         rts
 
 &&Fopendir
+#ifdef KILL_SIGNAL
+	jsr sigoff
+	jsr fopendir1
+	jmp sigon
+fopendir1
+#endif
         sta zth
         sty zth+1
 

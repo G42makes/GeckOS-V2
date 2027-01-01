@@ -66,10 +66,14 @@ sendsig
   pla
 ckillsig
   cmp #E_ILLSIG ;The docs also mention E_ILLPID, but it doesn't exist.
-  bne killdone  ;no signal description to print
+  beq badsig
+  jmp term      ;no signal description to print
+badsig
   lda #<eillsig
   ldy #>eillsig
   jsr strout
+  lda #E_ILLSIG
+  jmp term
 killdone
   lda #0
   jmp term
@@ -212,9 +216,15 @@ validpid .(
   sec
   ldx #SEM_SENDBUF
   jsr PSEM2
-  ldx pid
-  sec
+  ldx #TID_START  ;look for it in the list, GETINFO2 doesn't check a given PID
+nextpid
+  clc
   jsr GETINFO2
+  bcs nopid
+  cpx pid
+  bne nextpid
+  clc
+nopid
   php
   ldx #SEM_SENDBUF
   jsr VSEM

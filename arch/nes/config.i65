@@ -124,6 +124,7 @@
 #endif
 #define	LIB_SHELLPATH			/* programs get the path of the shell */
 #define	LIB_PROGDRIVE	0		/* and are searched on drive a: too */
+#define	KILL_SIGNAL			/* programs free what they use on KILL */
 #define	ANZXENV		5		/* redirectable task IDs */
 #define	IRQCNT		3		/* timer ticks per time slice */
 #define	MAXFS		4		/* fileserver tasks */

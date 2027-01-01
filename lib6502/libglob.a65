@@ -31,6 +31,8 @@
  *
  *	llock		get a lock on a semaphore bit set in ac
  *	lunlock		unlock semaphore bit in ac
+ *
+ *	sigoff, sigon	signals have to wait between these calls (with KILL_SIGNAL)
  */
 
 
@@ -112,6 +114,9 @@ l1	pha
 	pla
 	ora zen+1
 	sta zen+1
+#ifdef KILL_SIGNAL
+	jsr sigoff
+#endif
 	plp
 	rts
 loop	pla
@@ -128,8 +133,76 @@ lunlock	.(
 	and zen+1
 	sta zen+1
 	plp
+#ifdef KILL_SIGNAL
+	jmp sigon
+#else
 	rts
+#endif
 	.)
 
+#ifdef KILL_SIGNAL
+/*
+ * A signal can end the program. So it has to wait while the program has a lock of the
+ * library, or a stream that is in none of its tables yet. These calls count, and
+ * change no register. Before taskinit there are no signals and nothing is counted.
+ */
+	.(
+	.zero
+late	.byt 0
+	.text
 
+&sigoff	php
+	pha
+	tya
+	pha
+	sei
+	lda zta
+	ora zta+1
+	beq end
+	ldy #LT_BUSY
+	lda (zta),y
+	clc
+	adc #1
+	sta (zta),y
+end	pla
+	tay
+	pla
+	plp
+	rts
 
+&sigon	php
+	pha
+	tya
+	pha
+	sei
+	lda zta
+	ora zta+1
+	beq end
+	ldy #LT_BUSY
+	lda (zta),y
+	beq end			; sigoff was before taskinit
+	sec
+	sbc #1
+	sta (zta),y
+	bne end
+	ldy #LT_LATE
+	lda (zta),y
+	beq end
+	sta late
+	lda #0
+	sta (zta),y
+	txa
+	pha
+	lda late
+	pha
+	cli
+	jsr GETPID
+	pla
+	sec
+	jsr SENDSIG
+	jsr YIELD		; it comes here
+	pla
+	tax
+	jmp end
+	.)
+#endif
