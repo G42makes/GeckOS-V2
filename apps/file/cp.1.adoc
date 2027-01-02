@@ -1,0 +1,46 @@
+
+= CP(1)
+:doctype: manpage
+
+== NAME
+cp - copy files
+
+== SYNOPSIS
+*cp* [-f] SOURCE TARGET +
+*cp* [-f] SOURCE... DRIVE:
+
+== DESCRIPTION
+Copies the file SOURCE to TARGET. If the last parameter ends with `:` or `/`, each SOURCE keeps its
+name there, and there can be more than one.
+
+A file that exists is not changed, except with `-f`.
+
+== OPTIONS
+-f::
+	Replace files that exist. The copy is written to _cp.tmp_ on the same drive, and replaces the
+	old file when it is complete. So there has to be space for both.
+
+== ERRORS
+If the disk is full, or after STOP, the incomplete copy is deleted. After a KILL or a reset it can
+stay, with `-f` under the name _cp.tmp_. The next `cp -f` on this drive deletes that.
+
+If one of several files can not be copied, `cp` prints the reason and goes on with the next one. The
+return code is the last error, or 0.
+
+== LIMITS
+Names can have 63 characters, including the drive and the path. There are no wildcards, and
+directories can not be copied.
+
+== EXAMPLES
+----
+cp readme b:note
+cp -f b:note b:old
+cp readme ls cat b:
+----
+
+== REPORTING BUGS
+Please report bugs at https://github.com/fachat/GeckOS-V2/issues
+
+== SEE ALSO
+link:mv.1.adoc[mv(1)],
+link:rm.1.adoc[rm(1)]
