@@ -165,6 +165,14 @@ nostr1  jmp xterm
 #include  "kernel.i65"
 #include  "fdefs.i65"
 #include  "tcdefs.i65"
+#include  "lib6502.i65"
+
+; a row of M with 8 bytes needs 39 columns, 4 bytes need 23
+#ifdef CONSOLE_COLS
+#if CONSOLE_COLS < 39
+#define	NARROW
+#endif
+#endif
 
 #define RETRTS          /* return from program with RTS */
 
@@ -294,6 +302,7 @@ sterm      ;jsr clrpfad
           RTS
 #else
 #ifdef RETRTS
+	  lda #E_OK
           rts 	
 #else
 	  jmp TERM
@@ -1078,14 +1087,19 @@ pidn	.byte 0
 &initsig .(
 	lda #0
 	sta pidn
+#ifdef ROM
 	lda #<sigaddr
 	ldy #>sigaddr
 	sec
 	jsr SETSIG
 	lda #SIG_CHLD
+#else
+	; The handler of lib6502 stays, so that KILL can free what the program uses. Without
+	; SIG_BRK, STOP only ends the output, see SERBRK
+	lda #SIG_KILL
+#endif
 	clc
-	jsr SETSIG
-	rts
+	jmp SETSIG
 	.)
 
 sigaddr	.(

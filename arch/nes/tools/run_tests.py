@@ -11,6 +11,7 @@ import argparse
 import glob
 import os
 import random
+import re
 import shutil
 import sys
 
@@ -178,7 +179,10 @@ STACKFILL, STACKSIZE = 0xA7, 128    # ktests/ktestlib.i65 and config.i65
 
 
 def fill_stacks(emu):
-    """Fills what is free of the stack page while the system runs, see free_stacks."""
+    """Fills what is free of the stack page while the system runs, see free_stacks.
+
+    The emulator can pause inside of an instruction, when it has written a byte
+    but not yet changed SP. So the byte at the stack pointer is left alone."""
     current = emu.call("get_emulator_state")["cpu"]["SP"]
     thread = read_label(emu, "actThread")[0]
     saved = read_label(emu, "threadTab", 8 * 5)[thread + 2]     # TH_SP in kernel/env.a65
@@ -186,7 +190,7 @@ def fill_stacks(emu):
     for start, pointer in ((0, saved if in_kernel else current),
                            (STACKSIZE, current if in_kernel else read_label(emu, "SSP")[0])):
         emu.call("write_memory", type="nesInternalRam", address=0x100 + start,
-                 data=[STACKFILL] * (pointer + 1 - start))
+                 data=[STACKFILL] * (pointer - start))
 
 
 def free_stacks(emu):
@@ -215,8 +219,18 @@ def palette(emu):
     return emu.call("read_memory", address=0, length=4, type="nesPaletteRam", format="bytes")["bytes"]
 
 
+def read_options(rom):
+    """What the Makefile has put into geckos.nes: its features in order, and the size of drive b:."""
+    with open(os.path.join(os.path.dirname(os.path.dirname(rom)), "options")) as f:
+        features, sizes = f.read().splitlines()
+    return features.split(), int(dict(part.split("=") for part in sizes.split())["DISKRAM"])
+
+
 def run_geckos(emu, rom):
     """Types commands into the shells of geckos.nes."""
+    features, disk_limit = read_options(rom)
+    programs = [name for name in features if name not in ("disk", "shell2")]
+    shells = ["0E shell", "1C shell"][:1 + ("shell2" in features)]
     # nothing may depend on RAM that happens to be zero; the first 2K of the
     # RAM banks of the tasks has their stacks and all of their data
     for bank in range(min(3, ram_size(rom) // 8192)):
@@ -243,11 +257,11 @@ def run_geckos(emu, rom):
     def tasks(command_task):
         """The task list, which also shows that the shell of this screen is active."""
         rows = output("info")
-        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 8:
+        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 4 + 2 * len(shells):
             raise TestFailure(f"info prints {rows}")
-        if [row[:9].strip() for row in rows[2::2]] != ["00 fsrom", "0E shell", "1C shell"]:
+        if [row[:9].strip() for row in rows[2::2]] != ["00 fsrom", *shells]:
             raise TestFailure(f"wrong tasks: {rows}")
-        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(3)]:
+        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(1 + len(shells))]:
             raise TestFailure(f"wrong task is active: {rows}")
 
     expect(None, *title)
@@ -273,49 +287,71 @@ def run_geckos(emu, rom):
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill",
-           frames=120)
-    # one line for each file, with its size in 10 columns
-    build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "edit", "kill")
-    sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
-             *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
-    expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
-           frames=180)
-    # STOP while a program is loaded does nothing
-    keyboard.type("ls\r")
-    keyboard.press("stop")
-    if (seen := [row for row in console(emu, 180)[0] if row][-len(names) - 3:]) != ["rom", "readme", *names, "#"]:
-        raise TestFailure(f"STOP while ls is loaded prints {seen}")
-    if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
-        raise TestFailure("cat readme did not print the readme")
-    if "fsrom" not in " ".join(output("ps", frames=120)):
-        raise TestFailure("ps did not list fsrom")
-    if ram_size(rom) >= 65536:
-        expect("cat readme | cat", "cat readme | cat", "GeckOS for the NES (drive a:)", frames=240)
-    elif ram_size(rom) == 32768:    # no task is left for the second program
-        if output("ls | cat", frames=240)[-1] != " ?":
+    listing = ["rom", "readme", *programs]
+    if "ls" in programs:
+        expect("ls", "ls", *listing, frames=120)
+        # one line for each file, with its size in 10 columns
+        build = os.path.dirname(os.path.dirname(rom))
+        paths = [os.path.join(os.path.dirname(__file__), "..", "romfs", "readme"),
+                 *(os.path.join(build, "romfs", name) for name in programs)]
+        expect("ls -l", "ls -l", "rom", *(f"{os.path.getsize(path):9} {name}"
+               for path, name in zip(paths, listing[1:])), frames=180)
+        # STOP while a program is loaded does nothing
+        keyboard.type("ls\r")
+        keyboard.press("stop")
+        if (seen := [row for row in console(emu, 180)[0] if row][-len(listing) - 1:]) != [*listing, "#"]:
+            raise TestFailure(f"STOP while ls is loaded prints {seen}")
+    readme = "GeckOS for the NES (drive a:)"
+    if "cat" in programs:
+        if readme not in "".join(output("cat readme", frames=120)):
+            raise TestFailure("cat readme did not print the readme")
+        if ram_size(rom) != 32768 or len(shells) == 1:
+            expect("cat readme | cat", "cat readme | cat", readme, frames=240)
+        elif output("cat readme | cat", frames=240)[-1] != " ?":    # no task is left for the second program
             raise TestFailure("a pipe without a free task shows no error")
-    if ram_size(rom) >= 65536:
-        # lsh spans banks 3 and 4, and runs ps as a child task
-        keyboard.type("lsh\r")
+    # All that are included have to start
+    for name, command, answer in (
+            ("ps", "ps", "fsrom"), ("rm", "rm readme", "WRITE PROTECTED"), ("mv", "mv readme x", "WRITE PROTECTED"),
+            ("cp", "cp readme a:x", "WRITE PROTECTED"), ("kill", "a:kill 5", "Illegal PID"), ("more", "more readme", readme),
+            ("wc", "wc readme", "1 6 30 readme"), ("hexdump", "hexdump readme", "0000 4765636B"),
+            ("lsmem", "lsmem", f"0:{['1C', '2A'][len(shells) - 1]} lsmem")):
+        if (answer in " ".join(output(command, frames=180))) != (name in programs):
+            raise TestFailure(f"{command!r} does not fit to the features {features}")
+    if "edit" in programs:
+        keyboard.type("edit readme\r")
+        if not console(emu, 240)[0][-1].endswith("F1 help"):
+            raise TestFailure("edit does not start")
+        keyboard.press("f7")
+        console(emu, 60)
+    for name, command, answer, end in (("lsh", *(("ps", "lsh") if "ps" in programs else ("pwd", "a:")), "exit"), ("lmon", "r", "NV1BDIZC", "x")):
+        if name not in programs:
+            continue
+        # lsh is in two banks of the ROM, and runs ps as a child task
+        keyboard.type(name + "\r")
         console(emu, 240)
-        keyboard.type("ps\r")
-        if "lsh" not in " ".join(console(emu, 240)[0]):
-            raise TestFailure("lsh did not run ps")
-        keyboard.type("exit\r")
+        keyboard.type(command + "\r")
+        if answer not in " ".join(console(emu, 240)[0]):
+            raise TestFailure(f"{command} does not work in {name}")
+        keyboard.type(end + "\r")
         console(emu, 120)
         tasks(1)
-    for parameters, background, text in COLORS:
-        output(f"color {parameters}", frames=120)
-        if (seen := palette(emu)) != [background, text, text, text]:
-            raise TestFailure(f"color {parameters} sets {bytes(seen).hex(' ')}")
-    for parameters in ("", "x", "amber x", "0d", "40", "127", "27 27", "27 0f 1"):
-        if "Usage: color NAME" not in output(f"color {parameters}".strip(), frames=120):
-            raise TestFailure(f"color {parameters} prints no usage")
-        if palette(emu) != [0x0F, 0x27, 0x27, 0x27]:
-            raise TestFailure(f"color {parameters} changes the colors")
-    if ram_size(rom) < 65536:       # there is no drive b:
+    if "color" in programs:
+        for parameters, background, text in COLORS:
+            output(f"color {parameters}", frames=120)
+            if (seen := palette(emu)) != [background, text, text, text]:
+                raise TestFailure(f"color {parameters} sets {bytes(seen).hex(' ')}")
+        for parameters in ("", "x", "amber x", "0d", "40", "127", "27 27", "27 0f 1"):
+            if "Usage: color NAME" not in output(f"color {parameters}".strip(), frames=120):
+                raise TestFailure(f"color {parameters} prints no usage")
+            if palette(emu) != [0x0F, 0x27, 0x27, 0x27]:
+                raise TestFailure(f"color {parameters} changes the colors")
+    if "disk" in features:
+        size = RamDisk(ram_size(rom), limit=disk_limit).blocks * 256
+        expect("copy readme b:x", "copy readme b:x")
+        if f"{size - 256} " not in " ".join(seen := output("dir b:")) + " ":
+            raise TestFailure(f"dir b: prints {seen}, expected {size - 256} free bytes")
+        expect("del b:x", "del b:x")
+    else:
         for command in ("dir b:", "ls > b:x", "copy readme b:x", "del b:x"):
             if not output(command, frames=120)[-1].endswith(" ?"):
                 raise TestFailure(f"{command} works without a drive b:")
@@ -328,14 +364,22 @@ def run_geckos(emu, rom):
     output("frestr " + streams[-1].split("=")[-1])
 
     keyboard.press("f8")
-    expect(None, *title)
-    tasks(2)
+    if len(shells) == 2:
+        expect(None, *title)
+        tasks(2)
+    else:
+        if any(rows := console(emu)[0]):
+            raise TestFailure(f"without a second shell, its screen shows {rows}")
+        keyboard.press("f8")
     for _ in range(10):
         output("logoff")
-    tasks(2)
-    keyboard.press("f8")
-    tasks(1)
-    return "two shells, fsrom, ls, cat, ps, color" + (", lsh" if ram_size(rom) >= 65536 else "") + free_stacks(emu)
+    tasks(len(shells))
+    if len(shells) == 2:
+        keyboard.press("f8")
+        tasks(1)
+    return (f"{len(shells)} shell{'s'[:len(shells) - 1]}, " +
+            (f"drive b: with {size // 1024} KB, " if "disk" in features else "") +
+            (" ".join(programs) or "no programs") + free_stacks(emu))
 
 
 class Shell:
@@ -662,6 +706,11 @@ def kill_tasks(emu, shell):
         emu.call("advance_frame", frames=1 + 6 * n)
         other("KILL")
         check("KILL of a program that is loaded")
+    prepare("kill 2a 0")
+    shell.keyboard.type("lmon\r")      # it has its own signal mask
+    emu.call("advance_frame", frames=150)
+    other("KILL")
+    check("KILL of lmon")
     for n in range(6):
         shell.keyboard.type("hold\r")
         emu.call("advance_frame", frames=90 + 7 * n)
@@ -684,6 +733,347 @@ def kill_tasks(emu, shell):
                            ("a:kill 38", "Illegal PID: 38"), ("a:kill -x 2a", "Illegal signal: -x")):
         if error not in (rows := shell.run(command)):
             raise TestFailure(f"{command!r} prints {rows}, expected {error!r}")
+
+
+def console_rows(text):
+    """The rows that the console makes of a text. It goes to the next row after column 32."""
+    rows, column = [""], 0
+    for char in text:
+        if char == "\r":
+            column = 0
+        elif char == "\n":
+            rows.append("")
+        else:
+            rows[-1] = rows[-1][:column].ljust(column) + char + rows[-1][column + 1:]
+            column += 1
+            if column == CON_COLS:
+                rows.append("")
+                column = 0
+    return [row.rstrip() for row in rows]
+
+
+def filter_texts():
+    """Files for more, wc and hexdump."""
+    lines = [f"{n} " + "word " * (n % 9) + "x" * (n % 5) for n in range(70)]
+    lines[10], lines[11], lines[40] = "y" * CON_COLS, "z" * (CON_COLS + 5), ""
+    # the last LF of the first page is the last byte of the buffer with 128 bytes
+    page = ["ab"] * 26 + ["c" * 22] + ["more"] * 30     # 26 * 4 + 24 = 128
+    return {"text": "\r\n".join(lines) + "\r\n", "page": "\r\n".join(page) + "\r\n",
+            "cr": "one\rtwo three\r", "open": "a  bc\td\n\nend", "none": ""}
+
+
+def hexdump(data, width):
+    """What hexdump prints, in the short form for the console or with 16 bytes in a row."""
+    text = ""
+    for start in range(0, len(data), width):
+        row = data[start:start + width]
+        printed = "".join(chr(byte & 127) if 32 <= byte & 127 < 127 else "." for byte in row)
+        if width == 8:
+            values = " ".join(row[n:n + 4].hex().ljust(8) for n in (0, 4))
+            text += f"{start:04X} {values}".upper() + f" {printed}\r\n"
+        else:
+            values = "".join(f" {byte:02X}" for byte in row).ljust(48)
+            text += f".{start:04X}{values}  {printed}\r\n"
+    return text.encode()
+
+
+def filter_programs(emu, shell, files, check, size):
+    """more, wc and hexdump with the files of filter_texts on drive b:."""
+    texts = filter_texts()
+
+    def count(text):
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").count("\n")
+        return lines, len(text.split()), len(text)
+
+    def numbers(values):
+        return "".join(f" {value}" for value in values)
+
+    for name, text in texts.items():
+        shell.run(f"wc b:{name}", "", f"{numbers(count(text))} b:{name}")
+    names = ["cr", "open", "cr", "text"]
+    shell.run("wc " + " ".join(f"b:{name}" for name in names), "",
+              *(f"{numbers(count(texts[name]))} b:{name}" for name in names),
+              numbers(sum(values) for values in zip(*(count(texts[name]) for name in names))))
+    shell.run("cat b:text | wc", "", numbers(count(texts["text"])))
+    shell.run("wc b:no", "", "b:no:FILE NOT FOUND")
+
+    for option, width in (("", 8), ("-l ", 16)):
+        for length in (257, 3000 if size > 65536 else 512):     # the drive has only 8 KB with 64 KB
+            name, data = f"f{length}", content(length)
+            shell.run(f"hexdump {option}{name} > b:hex", "")
+            files["hex"] = hexdump(data, width)
+            check(f"hexdump {option}{name}")
+            shell.run("rm b:hex", "")
+            del files["hex"]
+    rows = [row.rstrip() for row in hexdump(content(63), 8).decode().splitlines()]
+    shell.run("hexdump f63", "", *rows)
+    seen = console(emu)[0]
+    if seen[(start := seen.index(rows[0])):start + len(rows)] != rows:      # with 32 columns it skips rows
+        raise TestFailure(f"hexdump f63 has empty rows: {seen}")
+
+    def page(what):
+        """Waits for the prompt of more, returns the rows above it."""
+        for _ in range(60):
+            rows = console(emu, 10)[0]
+            if rows[-1] == "<PRESS KEY>":
+                return console(emu, 15)[0][:-1]     # as in Shell.prompt
+        raise TestFailure(f"{what}: more does not wait, the last rows are {rows[-3:]}")
+
+    page_size = CON_ROWS - 1
+    for command, name in (("more b:text", "text"), ("more b:page", "page"), ("cat b:text | more", "text")):
+        rows = console_rows(texts[name])
+        shell.keyboard.type(command + "\r")
+        for start in range(0, len(rows) - page_size, page_size):
+            if (seen := page(command)) != rows[start:start + page_size]:
+                raise TestFailure(f"{command!r} shows {seen}, expected {rows[start:start + page_size]}")
+            shell.keyboard.press("space" if start else "return")
+        seen = shell.prompt(command)
+        rest = [row for row in rows[start + page_size:] if row]
+        if rest and seen[-len(rest) - 1:-1] != rest:
+            raise TestFailure(f"{command!r} ends with {seen}, expected {rest}")
+    # The shell has to get lines again. In the third case cat has ended before STOP
+    for command, key in (("more b:text", "q"), ("more b:text", "stop"), ("cat b:cr | more -L 1", "stop"),
+                         ("cat b:text | more", "q")):
+        shell.keyboard.type(command + "\r")
+        if command.endswith("1"):
+            emu.call("advance_frame", frames=200)
+        else:
+            page(command)
+        shell.keyboard.press(key)
+        shell.prompt(key)
+        shell.run("ls readme", "", "rom", "readme")
+    shell.run("more readme", "", "GeckOS for the NES (drive a:)")
+    shell.keyboard.type("more readme b:open\r")
+    for name in ("readme", "b:open"):
+        emu.call("advance_frame", frames=100)
+        if (seen := [row for row in console(emu)[0] if row])[-1] != f"## NEXT FILE: {name}":
+            raise TestFailure(f"more with two files shows {seen[-3:]}")
+        shell.keyboard.press("space")
+    shell.prompt("more")
+    shell.run("more b:no", "", "b:no:FILE NOT FOUND")
+
+
+def monitor_programs(emu, shell, files, check, disk_size):
+    """lsmem and lmon. Nothing may be longer than a row of the console."""
+    def output(command, title):
+        """The rows behind a title. Some start with a #, so Shell.run can not find them."""
+        shell.keyboard.type(command + "\r")
+        rows = shell.prompt(command)
+        if title not in rows:
+            raise TestFailure(f"{command!r} prints {rows}, expected {title!r}")
+        return rows[rows.index(title) + 1:-1]
+
+    number = lambda text: int(text, 16)
+    *chain, task = output("lsmem -c", "Memory chain")[1:]
+    if task != "0:2A lsmem":
+        raise TestFailure(f"lsmem -c ends with {task!r}")
+    blocks = []
+    for n, row in enumerate(chain):
+        index, address, following, block, size, *owner = row.split()
+        if number(index) != n or number(block) != number(address) + 8 or owner[0] not in ("2A", "-"):
+            raise TestFailure(f"lsmem -c prints {row!r}")
+        blocks.append((number(address), number(size), "0" if owner[0] == "2A" else "-"))
+        if (end := number(block) + number(size)) != (0x8000 if following == "FFFF" else number(following)):
+            raise TestFailure(f"the block in {row!r} ends at {end:04X}")
+
+    stats = output("lsmem", "Memory statistics")[1:-1]
+    used = [size for _, size, owner in blocks if owner == "0"]
+    zero_page = number(stats[0].split()[1])
+    if stats[0] != f"0 {zero_page:02X} {len(used):02X} {min(used):04X} {max(used):04X} {sum(used):04X}":
+        raise TestFailure(f"lsmem prints {stats}, the blocks are {blocks}")
+
+    def char(page):
+        """A page is part of the first block that does not end before it."""
+        if page < blocks[0][0] >> 8:
+            return "#"
+        return next((owner for address, size, owner in blocks if page <= (address + size) >> 8), "#")
+
+    def check_map(rows, what):
+        text = ""
+        for n, row in enumerate(rows):
+            if not re.fullmatch(f"{n:X}0 [-#0]{{8}} [-#0]{{8}}", row):
+                raise TestFailure(f"lsmem {what} prints {row!r} in row {n}")
+            text += row[3:].replace(" ", "")
+        if len(text) != 256:
+            raise TestFailure(f"lsmem {what} prints {len(rows)} rows")
+        return text
+
+    seen = check_map(output("lsmem -m", "Memory map (approx. per block)")[:-1], "-m")
+    if seen != (expected := "".join(map(char, range(256)))):
+        raise TestFailure(f"lsmem -m prints {seen}, expected {expected}")
+    if (seen := check_map(output("lsmem -z", "Zeropage map (per byte)")[:-1], "-z").count("0")) != zero_page:
+        raise TestFailure(f"lsmem -z shows {seen} bytes of the zero page, lsmem {zero_page}")
+
+    def monitor(command, *expected, key=None):
+        """Types a command, and compares what is between it and the next prompt."""
+        shell.keyboard.type(command + "\r")
+        if key:
+            emu.call("advance_frame", frames=100)
+            shell.keyboard.press(key)
+        before = None
+        for _ in range(60):
+            rows = [row for row in console(emu, 20)[0] if row]
+            if rows[-1] == ">" and rows == before:      # other rows start with a > too
+                break
+            before = rows
+        else:
+            raise TestFailure(f"no prompt of lmon after {command!r}, the last rows are {rows[-3:]}")
+        if not key and rows[-len(expected) - 1:-1] != list(expected):
+            raise TestFailure(f"{command!r} in lmon prints {rows[-len(expected) - 3:-1]}, expected {expected}")
+
+    monitor("lmon", "   PC  AC XR YR SP   NV1BDIZC", ">+0000 00 00 00 79  %00000000")
+    shell.keyboard.press("stop")        # does nothing here, and must not end the output of M
+    monitor("o 7c00 7c10 41", ">o 7c00 7c10 41")        # without the last address
+    monitor(", 7c04 0 7f 80 c2\r", ">, 7c04 0 7f 80 c2", ">,7C08")
+    monitor("m 7c00 7c0f", ">,7C00 41 41 41 41:AAAA", ">,7C04 00 7F 80 C2:.\x7f.B",
+            ">,7C08 41 41 41 41:AAAA", ">,7C0C 41 41 41 41:AAAA")
+    monitor("a 7c00 ldy (20),y", ">a 7c00 ldy (20),y ?")        # there is no such instruction
+    monitor("a 7c00 lda #2a\rldx #1\rsta 7c10,x\rbne 7c09\rrts\r", ">;7C00 LDA #$2A", ">;7C02 LDX #$01",
+            ">;7C04 STA $7C10,X", ">;7C07 BNE $7C09", ">;7C09 RTS", ">;7C0A")
+    monitor("d 7c00 7c0a", ">;7C00 LDA #$2A", ">;7C02 LDX #$01", ">;7C04 STA $7C10,X", ">;7C07 BNE $7C09",
+            ">;7C09 RTS")
+    monitor("g 7c00", ">g 7c00")
+    monitor("r", "   PC  AC XR YR SP   NV1BDIZC", ">+0000 2A 01 00 79  %00110000")
+    monitor("b 7c11", ">,7C11 %00101010")
+    monitor("=1000*3", "$0BB8,3000,0000101110111000")
+    monitor("s \"b:x\" 7c00 7c10", ">s \"b:x\" 7c00 7c10 ?")       # lmon can not use files
+    monitor("d e000 f000", key="stop")
+    shell.run("x")
+    # the same for COPY: the new file is complete when the prompt comes
+    length = 8193 if disk_size > 65536 else 3000
+    shell.keyboard.press("stop")
+    shell.run(f"copy f{length} b:copy", "")
+    files["copy"] = content(length)
+    check("STOP before COPY")
+
+
+def copy_files(emu, files, check, restart, size):
+    """The program cp, on empty and on full drives."""
+    total = RamDisk(size).blocks
+
+    def start(**contents):
+        """A new drive with these files."""
+        image = RamDisk(size)
+        files.clear()
+        for name, data in contents.items():
+            files[name] = data
+            image.add(name, data)
+        return restart(image)
+
+    shell = start(old=b"old")
+    for n in (0, 1, 63, 64, 255, 256, 257, 512, 2000):
+        shell.run(f"cp f{n} b:x", "")
+        files["x"] = content(n)
+        shell.run("cp b:x b:y", "")
+        files["y"] = content(n)
+        check(f"cp with {n} bytes")
+        shell.run("rm b:x b:y", "")
+        del files["x"], files["y"]
+    for command, *names in (("cp f1 b:", "f1"), ("cp f63 f64 b:", "f63", "f64"), ("cp a:f255 b:/", "f255")):
+        shell.run(command, "")
+        files.update((name, content(int(name[1:]))) for name in names)
+        check(command)
+    shell.run("cd b:", "")
+    shell.run("cp f63 here", "")
+    files["here"] = content(63)
+    check("cp after cd b:")
+    shell.run("a:")
+
+    usage = ("", "Usage:", " cp [-f] source target", " cp [-f] source... drive:")
+    for command in ("cp", "cp f1", "cp -f", "cp -f f1", "cp -x f1 b:x", "cp f1 f63 b:x"):
+        shell.run(command, *usage)
+    for command, *lines in (
+            ("cp f512 b:old", "b:old:FILE EXISTS"), ("cp b:old b:OLD", "b:OLD:FILE EXISTS"),
+            ("cp none b:x", "none:FILE NOT FOUND"), ("cp f1 a:x", "a:x:WRITE PROTECTED"),
+            ("cp -f f1 a:x", "a:x:WRITE PROTECTED"), ("cp f1 b:a?b", "b:a?b:ILLEGAL FILE NAME"),
+            ("cp f1 x:y", "x:y:ILLEGAL DEVICE NUMBER"),
+            ("cp f1 b:1234567890123456", "b:1234567890123456:FILE NAME TOO", " LONG")):
+        shell.run(command, "", *lines)
+    check("cp with errors")
+    # goes on after an error
+    shell.run("cp f1 none f2000 b:", "", "b:f1:FILE EXISTS", "none:FILE NOT FOUND")
+    files["f2000"] = content(2000)
+    check("cp with errors in between")
+
+    shell.run("cp -f f512 b:old", "")
+    files["old"] = content(512)
+    shell.run("cp -f f257 b:new", "")
+    files["new"] = content(257)
+    shell.run("cp -f b:new b:new", "")
+    shell.run("cp -f f1 f0 b:", "")
+    files["f0"] = b""
+    check("cp -f")
+    shell.run("cp f64 b:cp.tmp", "")
+    files["cp.tmp"] = content(64)
+    shell.run("cp -f f1 b:CP.tmp", "", "b:CP.tmp:ILLEGAL FILE NAME")
+    check("cp -f to its own file")
+    shell.run("cp -f f1 b:new", "")     # replaces the file of a cp that did not end
+    files["new"] = content(1)
+    del files["cp.tmp"]
+    check("cp -f with an old cp.tmp")
+
+    # A command can have 32 characters in the console, but more in a script
+    long = "b:" + "z" * 65
+    shell = start(script=f"cp f1 {long}\r\ncp f1 b:ok\r\n".encode())
+    seen = "".join(shell.run("lsh b:script"))
+    if f"{long[:63]}:FILE NAME TOO LONG" not in seen:
+        raise TestFailure(f"cp with a very long name prints {seen!r}")
+    files["ok"] = content(1)
+    check("cp in a script")
+
+    # STOP deletes the copy, KILL leaves it
+    length = 8193 if total > 100 else 3000
+    shell = start(old=b"old")
+    for command in (f"cp f{length} b:x", f"cp -f f{length} b:old"):
+        for frames in (90, 110, 150):
+            shell.keyboard.type(command + "\r")
+            emu.call("advance_frame", frames=frames)
+            shell.keyboard.press("stop")
+            shell.prompt("STOP")
+            check(f"STOP of {command}")
+    shell.keyboard.press("f8")
+    shell.prompt("F8")
+    shell.keyboard.type("kill 2a 0")
+    shell.keyboard.press("f8")
+    shell.prompt("F8")
+    shell.keyboard.type(f"cp -f f{length} b:old\r")
+    emu.call("advance_frame", frames=150)
+    shell.keyboard.press("f8")
+    shell.keyboard.press("return")
+    shell.prompt("KILL")
+    shell.keyboard.press("f8")
+    shell.prompt("F8")
+    if "cp.tmp" not in " ".join(shell.run("ls b:")):
+        raise TestFailure("KILL did not stop cp")
+    shell.run(f"cp -f f{length} b:old", "")
+    files["old"] = content(length)
+    check("cp -f after KILL")
+
+    # 11 blocks are free, and f3000 needs 12. Its end is in the stream when the disk is full
+    fill = bytes(range(251)) * ((total - 12) * 256 // 251)
+    shell = start(old=b"old", fill=fill)
+    free = total - sum((len(data) + 255) // 256 for data in files.values())
+    need = (len(content(3000)) + 255) // 256
+    while free >= need:         # as the size of fill is not exact
+        shell.run(f"cp f1 b:one{free}", "")
+        files[f"one{free}"] = content(1)
+        free -= 1
+    shell.run("cp f3000 b:x", "", "b:x:DISK FULL")
+    check("cp to a full disk")
+    shell.run("cp -f f3000 b:old", "", "b:old:DISK FULL")
+    check("cp -f to a full disk")
+    shell.run("cp f3000 f2000 b:", "", "b:f3000:DISK FULL")
+    files["f2000"] = content(2000)
+    check("the next file fits")
+    free -= 8
+    for n in range(free):
+        shell.run(f"cp f256 b:last{n}", "")
+        files[f"last{n}"] = content(256)
+    check("no free block")
+    shell.run("cp f1 b:x", "", "b:x:DISK FULL")
+    shell.run("cp f0 b:x", "")
+    files["x"] = b""
+    check("an empty file needs no block")
 
 
 def run_disk(emu, rom):
@@ -894,6 +1284,18 @@ def run_disk(emu, rom):
         files["long"] = content(8193)
         emu.call("advance_frame", frames=600)
         check("STOP while copying")
+
+    copy_files(emu, files, check, restart, size)
+
+    image = RamDisk(size)
+    files.clear()
+    for name, text in filter_texts().items():
+        files[name] = text.encode()
+        image.add(name, files[name])
+    shell = restart(image)
+    filter_programs(emu, shell, files, check, size)
+    check("more, wc and hexdump")
+    monitor_programs(emu, shell, files, check, size)
 
     # A full disk: the file ends where the last block does
     image = RamDisk(size)

@@ -23,6 +23,16 @@
 
 #include "lib6502.i65"
 
+/*
+ * With a CONSOLE_COLS below 39 in lib6502.i65, the lines with 8 bytes have less spaces and
+ * need 31 columns.
+ */
+#ifdef CONSOLE_COLS
+#if CONSOLE_COLS < 39
+#define	NARROW
+#endif
+#endif
+
 #define	BUFLEN	1024
 
 main	.(
@@ -107,14 +117,19 @@ ptr	.word 0
 line	; do we need an address?
 	lda index
 	bne noaddr
+#ifdef NARROW
+	lda optlong
+	cmp #8
+	beq nodot
+#endif
 	lda #"."
 	jsr chrout
-	lda offset
+nodot	lda offset
 	ldy offset+1
 	jsr hexwout
 noaddr
 	ldy index
-outl	jsr spout
+outl	jsr sepout
 	lda (ptr),y
 	sta lbuf,y
 	jsr hexout
@@ -141,37 +156,63 @@ nounder	dec frdat+2
 	clc
 ret	rts
 	
+	; the space before byte YR of the line
+sepout	.(
+#ifdef NARROW
+	lda optlong
+	cmp #8
+	bne sp
+	tya
+	and #3
+	bne nosp
+#endif
+sp	jsr spout
+nosp	rts
+	.)
+
 	;----------------------------------	
 	; end the file
 &endfiles .(
 	lda index
 	beq ret
-	lda optlong
-	sec
-	sbc index
-	tay
-	beq end
+	ldy index
 sploop	
+	jsr sepout
 	jsr spout
 	jsr spout
-	jsr spout
-	dey
+	iny
+	cpy optlong
 	bne sploop
-end	lda index
+	jsr gap
+	lda index
 	sta optlong
-	; fallthrough	
+	jmp printable
+	.)
+
+	; the space before the printable version
+gap	.(
+#ifdef NARROW
+	lda optlong
+	cmp #8
+	beq one
+#endif
+	jsr spout
+one	jmp spout
 	.)
 
 	;----------------------------------	
 	; print printable version
 &endline .(
-	jsr spout
-	jsr spout
+	jsr gap
+&printable
 	ldy #0
 prout	lda lbuf,y
 	and #127
 	cmp #32
-	bcs prok
+	bcc prdot
+	cmp #127
+	bne prok
+prdot
 	lda #"."
 prok	jsr chrout
 	iny

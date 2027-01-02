@@ -1,6 +1,7 @@
 /*
  * The programs of geckos.nes: a shell on each of the two screens, and the
- * file systems in ROM and RAM (drives a: and b:).
+ * file systems in ROM and RAM (drives a: and b:). Without SHELL2 there is only the first
+ * shell, which leaves more RAM for programs.
  *
  * The shell is there twice, as all tasks share the zero page, and each shell
  * needs its own part of it. It fills two ROM banks from $8000 to $bfff; the
@@ -55,12 +56,14 @@ shell1
 #undef	MON_SHDEV
 #undef	TERM
 
+#ifdef SHELL2
 shell2
 #define	MON_SHDEV	1		/* video2 */
 #define	TERM		restart2
 	.(
 #include "sysapps/mon/mon.a65"
 	.)
+#endif
 
 	.word $ffff			; end of the list
 
@@ -68,9 +71,11 @@ restart1 ldx #0
 	jsr disconnect
 	jmp (shell1+3)
 
+#ifdef SHELL2
 restart2 ldx #1
 	jsr disconnect
 	jmp (shell2+3)
+#endif
 
 /* close the standard streams on both ends; XR is the device */
 disconnect .(
@@ -83,6 +88,9 @@ disconnect .(
 	lda #DC_TX_OFF
 	jsr DEVCMD
 	ldx #STDIN
+	lda #SC_NUL
+	jsr STRCMD
+	ldx #STDCIN
 	lda #SC_NUL
 	jsr STRCMD
 	ldx #STDOUT

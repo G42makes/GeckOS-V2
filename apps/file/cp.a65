@@ -1,0 +1,493 @@
+/****************************************************************************
+
+    lib6502 cp program - copy files
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+****************************************************************************/
+
+/*
+ *	cp [-f] SOURCE TARGET
+ *	cp [-f] SOURCE... DRIVE
+ *
+ * lib6502 does not tell if a file system could not write what is in the stream of a
+ * file. So cp uses the kernel to wait until the stream is empty. If the disk is full,
+ * the file system stops reading before that. The incomplete copy is deleted then, and
+ * also after STOP.
+ *
+ * With -f, a file that exists is replaced. The copy is written as cp.tmp, and only
+ * gets its name when it is complete.
+ */
+
+#include "lib6502.i65"
+#include "kernel.i65"
+
+#define	NAMEMAX	63		/* length of a name with its drive and path */
+#define	BUFLEN	128
+
+main	.(
+	.zero
+argp	.word 0			; the source
+p	.word 0
+	.data
+dest	.word 0			; the last parameter
+err	.byt 0
+status	.byt 0			; return code, the last error
+stopped	.byt 0
+force	.byt 0
+replace	.byt 0			; the copy is in cp.tmp
+isdir	.byt 0			; the last parameter needs a name
+rfd	.byt 0
+wfd	.byt 0
+len	.byt 0
+frdat	.word 0,0
+	.bss
+target	.dsb NAMEMAX+1
+work	.dsb 2*NAMEMAX+9	; cp.tmp, and the target behind it for FC_RENAME
+buf	.dsb BUFLEN
+	.text
+
+	sta argp
+	sty argp+1
+
+	jsr nextarg		; skip the name of the program
+options	ldy #0
+	lda (argp),y
+	beq usage
+	cmp #"-"
+	bne files
+	iny
+	lda (argp),y
+	cmp #"f"
+	bne usage
+	iny
+	lda (argp),y
+	bne usage
+	inc force
+	jsr nextarg
+	jmp options
+
+usage	lda #<usagetxt
+	ldy #>usagetxt
+	jsr etxtout
+	lda #E_ILLPAR
+	rts
+
+files	lda argp		; search the last parameter
+	pha
+	lda argp+1
+	pha
+	ldx #0
+last	lda argp
+	sta dest
+	lda argp+1
+	sta dest+1
+	inx
+	jsr nextarg
+	lda (argp),y		; YR = 0
+	bne last
+	pla
+	sta argp+1
+	pla
+	sta argp
+	cpx #2
+	bcc usage
+	php			; Z=1 for two parameters
+	lda dest
+	sta p
+	lda dest+1
+	sta p+1
+scan	lda (p),y
+	beq atend
+	tax
+	iny
+	bne scan
+atend	cpx #":"
+	beq dir
+	cpx #"/"
+	bne nodir
+dir	inc isdir
+nodir	plp
+	beq start
+	lda isdir		; more than one file, they can not have one name
+	beq usage
+
+start	lda #<onbreak
+	ldy #>onbreak
+	ldx #SIG_BRK
+	jsr signal
+
+each	jsr copy
+	lda stopped
+	bne done
+	jsr nextarg
+	lda argp
+	cmp dest
+	bne each
+	lda argp+1
+	cmp dest+1
+	bne each
+	lda status
+	rts
+done	lda #E_INT
+	rts
+
+onbreak	lda #1
+	sta stopped
+	rts
+
+/* argp = next parameter, returns YR = 0. Keeps XR */
+nextarg	.(
+	ldy #0
+loop	lda (argp),y
+	beq found
+	iny
+	bne loop
+found	tya
+	sec
+	adc argp
+	sta argp
+	bcc end
+	inc argp+1
+end	ldy #0
+	rts
+	.)
+
+/*------------------------------------ copy ------------------------------------*/
+
+copy	.(
+	lda #0
+	sta replace
+	jsr mktarget
+	bcs nametoo
+
+	lda argp
+	ldy argp+1
+	ldx #OPEN_RD
+	jsr fopen
+	bcc isopen
+	ldx argp
+	ldy argp+1
+	jmp error
+isopen	stx rfd
+
+	lda #<target
+	ldy #>target
+	ldx #OPEN_WR
+	jsr fopen
+	bcc write
+	cmp #E_FILEXIST
+	bne notarget
+	ldx force
+	beq notarget
+	jsr openwork
+	bcc write
+notarget
+	pha
+	ldx rfd
+	jsr fclose
+	pla
+nametoo	ldx #<target
+	ldy #>target
+	jmp error
+
+write	stx wfd
+loop	lda stopped
+	bne stop
+	lda #BUFLEN
+	jsr setdata
+	ldx rfd
+	sec
+	jsr fread
+	lda #BUFLEN
+	sec
+	sbc frdat+2
+	beq flush		; the end of the file
+	sta len
+	jsr setdata
+	ldx wfd
+	sec
+	jsr fwrite
+	bcs failed
+	lda len
+	cmp #BUFLEN
+	beq loop
+
+flush	ldx rfd			; did the file system have an error?
+	jsr flib2osa_r
+	lda #SC_ESTAT
+	jsr STRCMD
+	tya
+	and #SCE_WERRM
+	beq wait
+	lda #E_FMEDIA
+	bne remove
+
+wait	lda stopped
+	bne stop
+	ldx wfd
+	jsr flib2osa_w
+	lda #SC_STAT
+	jsr STRCMD
+	cmp #E_SEMPTY
+	beq empty
+	cmp #E_NUL
+	beq failed
+	jsr yield
+	jmp wait
+empty	ldx wfd
+	jsr flib2osa_w
+	lda #SC_ESTAT
+	jsr STRCMD
+	tya
+	and #SCE_RERRM
+	bne failed
+
+	jsr close
+	lda replace
+	bne rename
+	rts
+
+stop	lda #E_INT
+	.byt $2c
+failed	lda #E_FDISKFULL	; there is no other reason that it would tell
+remove	pha
+	jsr close
+	jsr delete
+	pla
+	ldx #<target
+	ldy #>target
+	jmp error
+
+rename	lda #<target		; the new file is complete
+	ldy #>target
+	ldx #FC_DELETE
+	jsr fcmd
+	bcc gone
+	cmp #E_FNOFIL
+	beq gone
+	pha
+	jsr delete
+	pla
+	ldx #<target
+	ldy #>target
+	jmp error
+gone	lda #<work
+	ldy #>work
+	ldx #FC_RENAME
+	jsr fcmd
+	bcs norename
+	rts
+norename
+	ldx #<work		; this is the only copy, so it stays
+	ldy #>work
+	jmp error
+
+close	ldx rfd
+	jsr fclose
+	ldx wfd
+	jmp fclose
+
+delete	lda replace		; what was written
+	bne delwork
+	lda #<target
+	ldy #>target
+	ldx #FC_DELETE
+	jmp fcmd
+&delwork
+	lda #<work
+	ldy #>work
+	ldx #FC_DELETE
+	jmp fcmd
+
+setdata	sta frdat+2
+	lda #0
+	sta frdat+3
+	lda #<buf
+	sta frdat
+	lda #>buf
+	sta frdat+1
+	lda #<frdat
+	ldy #>frdat
+	rts
+	.)
+
+/* open cp.tmp on the drive of the target. C=1 and the error in AC if that fails */
+openwork .(
+	inc replace
+	jsr mkwork
+	bcs end
+	jsr open
+	bcc end
+	cmp #E_FILEXIST
+	bne fail
+	jsr delwork		; from a cp that did not end
+	bcs end
+open	lda #<work
+	ldy #>work
+	ldx #OPEN_WR
+	jmp fopen
+fail	sec
+end	rts
+	.)
+
+/*------------------------------------ names -----------------------------------*/
+
+/* target = the last parameter, with the name of the source if it needs one.
+ * C=1 and the error in AC if that is too long */
+mktarget .(
+	lda dest
+	sta p
+	lda dest+1
+	sta p+1
+	ldy #0
+	ldx #0
+	jsr append
+	bcs end
+	lda isdir
+	beq ok
+	lda argp
+	sta p
+	lda argp+1
+	sta p+1
+	ldy #0
+part	sty len			; start of the name behind the drive and the path
+search	lda (p),y
+	beq found
+	iny
+	cmp #":"
+	beq part
+	cmp #"/"
+	beq part
+	bne search
+found	ldy len
+	jsr append
+	rts
+ok	clc
+end	rts
+
+append	lda (p),y
+	sta target,x
+	beq ok
+	iny
+	inx
+	cpx #NAMEMAX+1
+	bcc append
+	lda #0
+	sta target+NAMEMAX
+	lda #E_FNAMLEN
+	rts
+	.)
+
+/* work = cp.tmp on the same drive, then the target. C=1 and the error in AC if that
+ * is the name of the target */
+mkwork	.(
+	ldy #0			; XR = behind the last character that was copied
+	ldx #0
+part	stx len			; start of the name
+prefix	lda target,x
+	beq pend
+	sta work,x
+	inx
+	cmp #":"
+	beq part
+	cmp #"/"
+	beq part
+	bne prefix
+
+pend	ldx len
+same	lda target,x
+	beq ends
+	cmp #"A"
+	bcc nocase
+	ora #$20
+nocase	cmp tmpname,y
+	bne other
+	inx
+	iny
+	bne same
+ends	cmp tmpname,y
+	bne other
+	lda #E_FILLNAM
+	sec
+	rts
+
+other	ldx len
+	ldy #0
+tail	lda tmpname,y
+	sta work,x
+	inx
+	iny
+	cmp #0
+	bne tail
+	tay
+second	lda target,y
+	sta work,x
+	inx
+	iny
+	cmp #0
+	bne second
+	clc
+	rts
+	.)
+
+tmpname	.asc "cp.tmp",0
+
+/*----------------------------------- messages ---------------------------------*/
+
+/* print the name at XR/YR and the error in AC */
+error	.(
+	sta err
+	sta status
+	txa
+	pha
+	tya
+	pha
+	jsr crlferr
+	pla
+	tay
+	pla
+	jsr etxtout
+	lda #":"
+	jsr echrout
+	lda err
+	jsr strerror
+	jsr etxtout
+crlferr	lda #13
+	jsr echrout
+	lda #10
+echrout	ldx #STDERR
+	sec
+	jmp fputc
+	.)
+
+etxtout	.(
+	sta p
+	sty p+1
+	ldx #STDERR
+	ldy #0
+loop	lda (p),y
+	beq end
+	sec
+	jsr fputc
+	iny
+	bne loop
+end	rts
+	.)
+
+usagetxt
+	.byt 13,10
+	.asc "Usage:",13,10
+	.asc " cp [-f] source target",13,10
+	.asc " cp [-f] source... drive:",13,10,0
+
+#include "../common.a65"
+	.)

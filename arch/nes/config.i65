@@ -3,6 +3,8 @@
  *
  *   MAPPER_FILE   mapper definitions to use, "mapper/<name>.i65"
  *   PRGRAM        cartridge RAM in KB
+ *   DISKRAM       limit for the size of drive b: in KB, 0 to leave it out
+ *   SHELL2        a shell on the second console too
  */
 
 #ifndef	_NES_CONFIG_H
@@ -68,9 +70,10 @@
 #define	MAXNTASKS	5
 /*
  * An environment is a RAM bank. Each task needs one, so there are fewer tasks
- * with less than 64K. With 8K, all tasks share the only bank.
+ * with 32K. With 8K or 16K, all tasks share the first bank, as one or two would not be
+ * enough to run a program.
  */
-#if PRGRAM == 8
+#if PRGRAM < 32
 #define	ENVSHARED
 #define	MAXENVS		1
 #define	RUNTASKS	MAXNTASKS	/* tasks that can run at once */
@@ -86,7 +89,9 @@
  * Drive b: gets the RAM banks between those of the tasks and that of the consoles, but
  * not more than DISKRAM KB. The first of them is for its directory. See fsram.a65.
  */
+#ifndef	DISKRAM
 #define	DISKRAM		512		/* less than 16 is no drive b: */
+#endif
 #define	DISKFIRST	MAXENVS
 #if RAMBANKS > MAXENVS+2
 #if DISKRAM > 15
