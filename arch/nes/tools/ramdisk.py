@@ -19,8 +19,8 @@ class DiskError(Exception):
 class RamDisk:
     """The RAM banks of the drive, from the complete cartridge RAM or empty."""
 
-    def __init__(self, ram_size, ram=None):
-        self.banks = ram_size // BANK - 1 - MAXENVS
+    def __init__(self, ram_size, ram=None, limit=512):
+        self.banks = min(ram_size // BANK - 1 - MAXENVS, limit // 8)     # limit is DISKRAM
         self.start = MAXENVS * BANK
         self.blocks = (self.banks - 1) * 32
         if ram is not None:

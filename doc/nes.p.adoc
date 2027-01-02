@@ -8,7 +8,8 @@ nes - describes the GeckOS port to the NES and Famicom
 This port is work in progress. The kernel runs several tasks, with a shell on each of
 two consoles, `lib6502` and a file server with two drives. Drive `a:` is in the cartridge ROM
 and holds `readme`, `ls`, `cat`, `ps`, `lsh`, `color`, `rm`, `mv`, `cp`, `edit`, `kill`, `more`, `wc`, `hexdump`,
-`lsmem` and `lmon`. Drive `b:` is in the cartridge RAM and can be written. There are test ROMs that run automatically in an emulator.
+`lsmem` and `lmon`. Drive `b:` is in the cartridge RAM and can be written. Smaller builds leave some of this out,
+see FEATURES. There are test ROMs that run automatically in an emulator.
 
 The port needs a cartridge with a mapper that provides RAM and a timer
 interrupt. The Family BASIC keyboard is the input device.
@@ -61,7 +62,9 @@ Both are pinned to a version and a checksum at the top of _setup.sh_.
 | `make -C arch/nes` | build _geckos.nes_ and the test ROMs
 | `make -C arch/nes run` | open _geckos.nes_ in the emulator
 | `make -C arch/nes test` | build and run them
-| `make -C arch/nes test-all` | run them with 8, 16, 32, 64, 128 and 512 KB of RAM
+| `make -C arch/nes test-all` | run them with 8, 16, 32, 64, 128 and 512 KB of RAM, and _geckos.nes_ also
+  with some sets of features
+| `make -C arch/nes show-features` | print what _geckos.nes_ contains with the given options
 | `make -C arch/nes clean` | remove all build output
 |===
 
@@ -72,15 +75,71 @@ MAPPER=fme7::
 PRGRAM=512::
   Cartridge RAM in KB: 8, 16, 32, 64, 128, 256 or 512. See MEMORY MAP for what it
   means for the tasks.
+WITHOUT=, WITH=, FEATURES=, DISKRAM=::
+  What _geckos.nes_ contains, see FEATURES.
+VARIANT=small::
+  Build in _arch/nes/build/fme7-512-small_, to keep several builds next to each other.
 GECKOS_PRGROM=128::
   PRG ROM size of _geckos.nes_ in KB (64, 128, 256 or 512). Banks 3 to the
   second-to-last bank hold the ROM file system (`fsrom.bin`), giving 96 KB of file
-  storage at 128 KB. The programs need more than the 32 KB that 64 KB leave.
+  storage at 128 KB. The default is 128 if `lsh`, `edit` or `lmon` is included, and 64 if not. The build
+  stops if the programs do not fit.
 TESTS="boot ram"::
   Only build and run these tests.
 
 The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
 (_.nes_) and its labels for the emulator (_.mlb_).
+
+=== FEATURES
+The features of _geckos.nes_ can be chosen one by one, or as a group:
+
+[cols="1,3"]
+|===
+| disk | drive `b:`. Needs 64 KB of RAM.
+| shell2 | the shell on the second console
+| ls, cat, ps, lsh, color, rm, mv, cp, edit, kill, more, wc, hexdump, lsmem, lmon | the program with this name on drive `a:`
+| all | the group of everything
+| none | the group of nothing. One shell with its own commands is always there.
+| files | rm, mv, cp
+| filters | more, wc, hexdump
+| tasks | ps, kill
+| monitor | lsmem, lmon
+|===
+
+Each of these options is a list of them:
+
+WITHOUT="edit monitor"::
+  Leave these out.
+WITH="edit"::
+  Add these, also if they are left out for this RAM size.
+FEATURES="files ls"::
+  Only these. Nothing else is added or left out by itself then, so `disk` has to be in the list too
+  to get drive `b:`.
+DISKRAM=64::
+  Limit the size of drive `b:`, see DRIVE B:.
+
+Without `FEATURES`, the RAM size decides what is left out:
+
+[cols="1,3"]
+|===
+| 64 KB and more | nothing
+| 32 KB | disk, rm, mv, cp, edit, lsh, lmon. With `WITHOUT=shell2`, `lsh` and `lmon` are included.
+| 8 KB, 16 KB | disk, rm, mv, cp, edit, lsh, lmon
+|===
+
+Without `disk` there is nothing that `rm`, `mv`, `cp` and `edit` could change. `lsh` and `lmon` do not fit into
+the RAM of a task there.
+
+----
+make -C arch/nes show-features PRGRAM=32 WITHOUT=shell2
+make -C arch/nes run WITHOUT=disk VARIANT=nodisk
+----
+
+After a change of these options, `make` builds again what depends on them. The test `geckos` tests
+the features that are included, and starts each program. The test `disk` needs all of them, so it is left
+out if something is missing.
+
+To add a program, add its name to `PROGRAMS` in the Makefile, and a rule that builds it into _romfs_.
 
 == TESTS
 
@@ -119,7 +178,7 @@ The output is in _arch/nes/build/<mapper>-<ram>_. For each test there is the ROM
   they are loaded, and checks that no lock, stream or zero page is left over. The output of `more`, `wc` and
   `hexdump` is compared with what Python makes of the same files, and the output of `lsmem` with its list of
   blocks. `lmon` has to assemble and run a program. `cp` has to copy, replace, and leave nothing behind if
-  it fails. It needs 64 KB of RAM.
+  it fails. It needs 64 KB of RAM and all features.
 | fail | fails on purpose, to show that failures are noticed
 |===
 
@@ -244,15 +303,14 @@ this bank can only use the RAM up to $77ff. SBRK returns the end of the RAM of a
 |===
 | Cartridge RAM | Tasks at once | RAM for each, including the saved stacks
 | 8 KB | 5 | all share one bank of 6 KB
-| 16 KB | 2 | 8 KB, the last one 6 KB
+| 16 KB | 5 | all share one bank of 8 KB
 | 32 KB | 4 | 8 KB, the last one 6 KB
 | 64 KB and more | 5 | 8 KB
 |===
 
 The internal RAM limits the number of tasks to 5. The banks that are left are drive `b:`,
 see DRIVE B:. The zero page and PCBUF are shared by all tasks. Devices must
-not have code or data in the RAM bank of a task. The tests `kfork` and `kscroll` need
-three tasks and are left out with 16 KB.
+not have code or data in the RAM bank of a task.
 
 The sizes of the kernel tables are in
 _arch/nes/config.i65_. The build stops if they do not fit.
@@ -275,7 +333,7 @@ is listed in `LIBTESTS` in the Makefile include it.
 Every task has a heap of its own, and 462 bytes of it are used for open files, the path,
 the environment and so on. The library sets it up when it starts a program. A task that
 was started with FORK has to call `getenv`, `fopen`, `fopendir` or `fcmd` before anything
-else, as `malloc` and `putenv` do not check for it. With 8 KB of RAM there is one heap
+else, as `malloc` and `putenv` do not check for it. With 8 or 16 KB of RAM there is one heap
 for all tasks, from $6600.
 
 === Mappers
@@ -308,8 +366,9 @@ there with 64 KB of cartridge RAM and more:
 | 64 KB | 8 KB
 |===
 
-`DISKRAM` in _arch/nes/config.i65_ limits the size, to keep RAM for something else. A value
-below 16 leaves the drive out. A drive with another size than before is formatted.
+`make DISKRAM=64` limits the RAM for the drive to 64 KB, including 8 KB for the directory, to keep RAM for
+something else. It has to be a multiple of 8, and at least 16. `WITHOUT=disk` leaves the drive out. A drive
+with another size than before is formatted.
 
 ----
 ls > b:list
@@ -338,8 +397,8 @@ is as before.
 
 The ROM header asks for a battery. The emulator then saves the RAM in
 _.tools/mesen2-mcp/Saves_, in a file with the name of the ROM. `make run` uses the
-name _geckos-fme7-512_, with the mapper and the RAM size, so each size has files of its own and
-the tests do not touch them. To start with an empty drive, close the emulator and delete
+name _geckos-fme7-512_, with the mapper and the RAM size, and for example _-disk64_ with `DISKRAM=64`. So each size has files of its own
+and the tests do not touch them. To start with an empty drive, close the emulator and delete
 _geckos-fme7-512.sav_ there.
 
 On real hardware the cartridge needs a battery for all of its RAM. This is not tested.
@@ -445,7 +504,7 @@ The ROM header asks for this keyboard, so emulators connect it by themselves.
 
 == SHELL
 _geckos.nes_ starts the shell of _sysapps/mon_ on both consoles, F8 switches between
-them. The two shells are independent tasks. Commands can be in upper or lower case:
+them. Without the feature `shell2` only the first console has one. The two shells are independent tasks. Commands can be in upper or lower case:
 
 [cols="1,3"]
 |===
@@ -471,7 +530,7 @@ them. The two shells are independent tasks. Commands can be in upper or lower ca
   bytes in a row, as on other systems.
 | lsmem | how much of its RAM and of the zero page `lsmem` uses. `-c` lists the blocks of memory, `-m` and `-z`
   print maps of the RAM and the zero page. Each task has its own RAM, so the RAM of other tasks is not
-  listed, except with 8 KB of cartridge RAM.
+  listed, except with 8 or 16 KB of cartridge RAM.
 | lmon | machine language monitor, see MONITOR
 | edit b:x | change a text file, see EDITOR
 | LOGOFF | start the shell again

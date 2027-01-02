@@ -4,15 +4,24 @@
 #                         ROMs. Those in ktests run the kernel
 #   make run              open geckos.nes in the emulator, to use it
 #   make test             build and run the tests in the emulator
-#   make test-all         run them for several PRG RAM sizes
+#   make test-all         run them for several PRG RAM sizes and options
+#   make show-features    print what geckos.nes contains with these options
 #
 #   MAPPER=fme7           cartridge mapper, one of mapper/*.i65
 #   PRGRAM=512            cartridge RAM in KB
 #   TESTS="boot ram"      tests to build and run
+#
+# What is in geckos.nes, each is a list of features, groups and programs:
+#
+#   WITHOUT="edit lmon"   leave these out
+#   WITH="edit"           add these, also if they are left out for this RAM size
+#   FEATURES="ls cat"     only these, instead of what is chosen for the RAM size
+#   DISKRAM=64            limit drive b: to this many KB
+#   VARIANT=small         use build/<mapper>-<ram>-small, to keep several builds
 
 MAPPER ?= fme7
 PRGRAM ?= 512
-GECKOS_PRGROM ?= 128
+COMMA = ,
 FSROM_BANKS = $(shell echo $$(( $(GECKOS_PRGROM) / 8 - 4 )))
 TESTS ?= $(filter-out $(EXTRATESTS),$(ALLTESTS))
 
@@ -22,12 +31,70 @@ KTESTS = $(sort $(patsubst ktests/%.a65,%,$(wildcard ktests/*.a65)))
 LIBTESTS = klib
 NOLIBTESTS = $(filter-out $(LIBTESTS),$(KTESTS))
 ALLTESTS = $(HWTESTS) $(KTESTS) geckos disk
-# These need three tasks, but there are only two RAM banks for them
-ifeq ($(PRGRAM),16)
-EXTRATESTS = kfork kscroll geckos disk
+# Features of geckos.nes. The order of the programs is that of the directory of a:.
+PROGRAMS = ls cat ps lsh color rm mv cp edit kill more wc hexdump lsmem lmon
+ITEMS = disk shell2 $(PROGRAMS)
+GROUP_none =
+GROUP_all = $(ITEMS)
+GROUP_files = rm mv cp
+GROUP_filters = more wc hexdump
+GROUP_tasks = ps kill
+GROUP_monitor = lsmem lmon
+GROUPS = all none files filters tasks monitor
+
+expand = $(foreach item,$(1),$(if $(filter $(item),$(GROUPS)),$(GROUP_$(item)),$(item)))
+
+UNKNOWN = $(filter-out $(ITEMS) $(GROUPS),$(FEATURES) $(WITH) $(WITHOUT))
+ifneq ($(strip $(UNKNOWN)),)
+$(error unknown feature: $(strip $(UNKNOWN)); available: $(ITEMS), and the groups: $(GROUPS))
 endif
-# There is no drive b: with less than 64K
-ifneq ($(filter 8 32,$(PRGRAM)),)
+
+ifdef FEATURES
+CHOSEN := $(call expand,$(FEATURES))
+else
+CHOSEN := $(filter-out $(call expand,$(WITHOUT)),$(ITEMS))
+# Less than 64K are only enough for the tasks, not for drive b:
+ifneq ($(filter 8 16 32,$(PRGRAM)),)
+CHOSEN := $(filter-out disk,$(CHOSEN))
+endif
+# These need a drive that can be written
+ifeq ($(filter disk,$(CHOSEN)),)
+CHOSEN := $(filter-out rm mv cp edit,$(CHOSEN))
+endif
+# These do not fit into the RAM that is left for a program. With 32K and one shell, a
+# program gets a bank without the screens in it.
+ifneq ($(filter 8 16,$(PRGRAM)),)
+CHOSEN := $(filter-out lsh lmon,$(CHOSEN))
+endif
+ifneq ($(filter shell2,$(CHOSEN)),)
+ifeq ($(PRGRAM),32)
+CHOSEN := $(filter-out lsh lmon,$(CHOSEN))
+endif
+endif
+endif
+HAVE := $(filter $(filter-out $(call expand,$(WITHOUT)),$(CHOSEN)) $(call expand,$(WITH)),$(ITEMS))
+
+DISKRAM ?= 512
+ifneq ($(filter disk,$(HAVE)),)
+ifneq ($(filter 8 16 32,$(PRGRAM)),)
+$(error drive b: needs PRGRAM=64 or more)
+endif
+ifneq ($(shell test $(DISKRAM) -ge 16 && test $$(( $(DISKRAM) % 8 )) = 0 && echo ok),ok)
+$(error DISKRAM=$(DISKRAM) has to be a multiple of 8, and 16 or more. WITHOUT=disk leaves drive b: out)
+endif
+OPTIONS = -DDISKRAM=$(DISKRAM)
+else
+OPTIONS = -DDISKRAM=0
+endif
+ifneq ($(filter shell2,$(HAVE)),)
+OPTIONS += -DSHELL2
+endif
+
+# 64K have 32K for files, which is enough without the three large programs
+GECKOS_PRGROM ?= $(if $(filter lsh edit lmon,$(HAVE)),128,64)
+
+# The test of drive b: uses everything
+ifneq ($(filter-out $(HAVE),$(ITEMS))$(filter-out 512,$(DISKRAM)),)
 EXTRATESTS = disk
 endif
 
@@ -43,23 +110,32 @@ endif
 ifneq ($(filter-out $(ALLTESTS),$(TESTS)),)
 $(error unknown test: $(filter-out $(ALLTESTS),$(TESTS)); available: $(ALLTESTS))
 endif
+ifneq ($(filter $(EXTRATESTS),$(TESTS)),)
+$(error the test $(EXTRATESTS) needs all features: PRGRAM=64 or more, and none of the options for them)
+endif
 
 export PATH := $(abspath ../../.tools/xa65/bin):$(PATH)
 
-XA = xa -k -XMASM -Iinclude -I. -Itests -Iktests -I../../include -I../.. -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\"
+XA = xa -k -XMASM -Iinclude -I. -Itests -Iktests -I../../include -I../.. -DPRGRAM=$(PRGRAM) -DMAPPER_FILE=\"mapper/$(MAPPER).i65\" $(OPTIONS)
 
 # RAMSTART in config.i65: the RAM for programs in the bank of a task
 RAMSTART = 25216
 
-BUILD = build/$(MAPPER)-$(PRGRAM)
+BUILD = build/$(MAPPER)-$(PRGRAM)$(VARIANT:%=-%)
 ROMS = $(TESTS:%=$(BUILD)/%.nes)
-SOURCES = $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
+# options has what was chosen for the last build, and is only changed if that changes
+SOURCES = $(BUILD)/options $(wildcard *.a65 *.i65 mapper/*.i65 tests/*.i65 tests/lib/*.a65)
 KSOURCES = $(SOURCES) $(wildcard include/*.i65 kernel/*.a65 devices/*.a65 ktests/*.i65 ../../kernel/*.a65 ../../devices/*.a65 ../../include/*.i65 ../../sysapps/mon/*.a65 ../../lib6502/*.a65)
 
 all: $(BUILD)/geckos.nes $(ROMS)
 
 $(BUILD):
 	mkdir -p $@
+
+$(BUILD)/options: FORCE | $(BUILD)
+	@echo "$(HAVE)" > $@.new
+	@echo "DISKRAM=$(DISKRAM) PRGROM=$(GECKOS_PRGROM)" >> $@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 $(BUILD)/header.bin: header.a65 $(SOURCES) Makefile | $(BUILD)
 	$(XA) -o $@ $<
@@ -128,9 +204,9 @@ $(BUILD)/romfs/lsh: ../../apps/lsh/lsh.a65 | $(BUILD)/romfs
 $(BUILD)/romfs/color $(BUILD)/romfs/edit: $(BUILD)/romfs/%: romfs/%.a65 ../../apps/common.a65 ../../include/tcdefs.i65 | $(BUILD)/romfs
 	xa -k -XMASM -Iinclude -I../../include -I../.. -R -LLIB6502 $< -o $@
 
-ROMFS_FILES = romfs/readme $(BUILD)/romfs/ls $(BUILD)/romfs/cat $(BUILD)/romfs/ps $(BUILD)/romfs/lsh $(BUILD)/romfs/color $(BUILD)/romfs/rm $(BUILD)/romfs/mv $(BUILD)/romfs/cp $(BUILD)/romfs/edit $(BUILD)/romfs/kill $(BUILD)/romfs/more $(BUILD)/romfs/wc $(BUILD)/romfs/hexdump $(BUILD)/romfs/lsmem $(BUILD)/romfs/lmon
+ROMFS_FILES = romfs/readme $(patsubst %,$(BUILD)/romfs/%,$(filter $(HAVE),$(PROGRAMS)))
 
-$(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile | $(BUILD)
+$(BUILD)/fsrom.bin: $(ROMFS_FILES) tools/mkfsrom.py Makefile $(BUILD)/options | $(BUILD)
 	python3 tools/mkfsrom.py -o $@ --bank 3 --banks $(FSROM_BANKS) $(ROMFS_FILES)
 
 # disk.nes is geckos.nes with more files, to test drive b:. They need a larger ROM
@@ -192,8 +268,8 @@ test: all
 	python3 tools/run_tests.py $(ROMS)
 
 # The emulator names the file with the contents of drive b: after the ROM. So it
-# gets a name of its own for each RAM size, and no test changes that file.
-RUNROM = $(BUILD)/geckos-$(MAPPER)-$(PRGRAM).nes
+# gets a name of its own for each RAM and drive size, and no test changes that file.
+RUNROM = $(BUILD)/geckos-$(MAPPER)-$(PRGRAM)$(if $(filter-out 512,$(DISKRAM)),-disk$(DISKRAM)).nes
 
 $(RUNROM): $(BUILD)/geckos.nes
 	cp $< $@
@@ -203,10 +279,22 @@ run: $(RUNROM)
 
 test-all:
 	set -e; for r in 8 16 32 64 128 512; do $(MAKE) test PRGRAM=$$r; done
+	$(MAKE) test TESTS=geckos VARIANT=none PRGRAM=512 FEATURES=none
+	$(MAKE) test TESTS=geckos VARIANT=nodisk PRGRAM=512 WITHOUT="disk monitor"
+	$(MAKE) test TESTS=geckos VARIANT=smalldisk PRGRAM=512 DISKRAM=64 WITHOUT=edit
+	$(MAKE) test TESTS=geckos VARIANT=oneshell PRGRAM=32 WITHOUT=shell2
+	$(MAKE) test TESTS=geckos VARIANT=oneshell PRGRAM=8 WITHOUT=shell2
+
+show-features:
+	@echo "in geckos.nes: $(HAVE)"
+	@echo "left out:      $(filter-out $(HAVE),$(ITEMS))"
+	@echo "ROM $(GECKOS_PRGROM) KB, RAM $(PRGRAM) KB$(if $(filter-out 512,$(DISKRAM)),$(if $(filter disk,$(HAVE)),$(COMMA) drive b: limited to $(DISKRAM) KB))"
 
 clean:
 	rm -rf build
 
-.PHONY: all run test test-all clean
+FORCE:
+
+.PHONY: all run test test-all show-features clean FORCE
 .SECONDARY:
 .DELETE_ON_ERROR:

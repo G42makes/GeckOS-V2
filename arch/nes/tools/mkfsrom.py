@@ -55,7 +55,8 @@ def main():
         pos += hdr_len + len(data)
 
     if pos > capacity:
-        sys.exit(f"fsrom: {pos} bytes needed, only {capacity} available ({args.banks} banks)")
+        sys.exit(f"fsrom: {pos} bytes needed, only {capacity} available ({args.banks} banks). "
+                 "Use a larger GECKOS_PRGROM, or leave something out using WITHOUT")
 
     # Second pass: emit entries with next_bank / next_addr links.
     out = bytearray(b"\xff" * capacity)

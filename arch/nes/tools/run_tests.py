@@ -179,7 +179,10 @@ STACKFILL, STACKSIZE = 0xA7, 128    # ktests/ktestlib.i65 and config.i65
 
 
 def fill_stacks(emu):
-    """Fills what is free of the stack page while the system runs, see free_stacks."""
+    """Fills what is free of the stack page while the system runs, see free_stacks.
+
+    The emulator can pause inside of an instruction, when it has written a byte
+    but not yet changed SP. So the byte at the stack pointer is left alone."""
     current = emu.call("get_emulator_state")["cpu"]["SP"]
     thread = read_label(emu, "actThread")[0]
     saved = read_label(emu, "threadTab", 8 * 5)[thread + 2]     # TH_SP in kernel/env.a65
@@ -187,7 +190,7 @@ def fill_stacks(emu):
     for start, pointer in ((0, saved if in_kernel else current),
                            (STACKSIZE, current if in_kernel else read_label(emu, "SSP")[0])):
         emu.call("write_memory", type="nesInternalRam", address=0x100 + start,
-                 data=[STACKFILL] * (pointer + 1 - start))
+                 data=[STACKFILL] * (pointer - start))
 
 
 def free_stacks(emu):
@@ -216,8 +219,18 @@ def palette(emu):
     return emu.call("read_memory", address=0, length=4, type="nesPaletteRam", format="bytes")["bytes"]
 
 
+def read_options(rom):
+    """What the Makefile has put into geckos.nes: its features in order, and the size of drive b:."""
+    with open(os.path.join(os.path.dirname(os.path.dirname(rom)), "options")) as f:
+        features, sizes = f.read().splitlines()
+    return features.split(), int(dict(part.split("=") for part in sizes.split())["DISKRAM"])
+
+
 def run_geckos(emu, rom):
     """Types commands into the shells of geckos.nes."""
+    features, disk_limit = read_options(rom)
+    programs = [name for name in features if name not in ("disk", "shell2")]
+    shells = ["0E shell", "1C shell"][:1 + ("shell2" in features)]
     # nothing may depend on RAM that happens to be zero; the first 2K of the
     # RAM banks of the tasks has their stacks and all of their data
     for bank in range(min(3, ram_size(rom) // 8192)):
@@ -244,11 +257,11 @@ def run_geckos(emu, rom):
     def tasks(command_task):
         """The task list, which also shows that the shell of this screen is active."""
         rows = output("info")
-        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 8:
+        if rows[1] != "PID Name     ST   Th En Pa Me" or len(rows) != 4 + 2 * len(shells):
             raise TestFailure(f"info prints {rows}")
-        if [row[:9].strip() for row in rows[2::2]] != ["00 fsrom", "0E shell", "1C shell"]:
+        if [row[:9].strip() for row in rows[2::2]] != ["00 fsrom", *shells]:
             raise TestFailure(f"wrong tasks: {rows}")
-        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(3)]:
+        if [row[5:9] == "RUN " for row in rows[3::2]] != [n == command_task for n in range(1 + len(shells))]:
             raise TestFailure(f"wrong task is active: {rows}")
 
     expect(None, *title)
@@ -274,50 +287,71 @@ def run_geckos(emu, rom):
     if "readme" not in " ".join(output("dir")):
         raise TestFailure("dir did not list readme")
     expect("type readme", "type readme", "GeckOS for the NES (drive a:)")
-    expect("ls", "ls", "rom", "readme", "ls", "cat", "ps", "lsh", "color", "rm", "mv", "cp", "edit", "kill",
-           "more", "wc", "hexdump", "lsmem", "lmon", frames=120)
-    # one line for each file, with its size in 10 columns
-    build = os.path.dirname(os.path.dirname(rom))
-    names = ("ls", "cat", "ps", "lsh", "color", "rm", "mv", "cp", "edit", "kill", "more", "wc",
-             "hexdump", "lsmem", "lmon")
-    sizes = [os.path.getsize(os.path.join(os.path.dirname(__file__), "..", "romfs", "readme")),
-             *(os.path.getsize(os.path.join(build, "romfs", name)) for name in names)]
-    expect("ls -l", "ls -l", "rom", *(f"{size:9} {name}" for size, name in zip(sizes, ("readme", *names))),
-           frames=180)
-    # STOP while a program is loaded does nothing
-    keyboard.type("ls\r")
-    keyboard.press("stop")
-    if (seen := [row for row in console(emu, 180)[0] if row][-len(names) - 3:]) != ["rom", "readme", *names, "#"]:
-        raise TestFailure(f"STOP while ls is loaded prints {seen}")
-    if "GeckOS for the NES (drive a:)" not in "".join(output("cat readme", frames=120)):
-        raise TestFailure("cat readme did not print the readme")
-    if "fsrom" not in " ".join(output("ps", frames=120)):
-        raise TestFailure("ps did not list fsrom")
-    if ram_size(rom) >= 65536:
-        expect("cat readme | cat", "cat readme | cat", "GeckOS for the NES (drive a:)", frames=240)
-    elif ram_size(rom) == 32768:    # no task is left for the second program
-        if output("ls | cat", frames=240)[-1] != " ?":
+    listing = ["rom", "readme", *programs]
+    if "ls" in programs:
+        expect("ls", "ls", *listing, frames=120)
+        # one line for each file, with its size in 10 columns
+        build = os.path.dirname(os.path.dirname(rom))
+        paths = [os.path.join(os.path.dirname(__file__), "..", "romfs", "readme"),
+                 *(os.path.join(build, "romfs", name) for name in programs)]
+        expect("ls -l", "ls -l", "rom", *(f"{os.path.getsize(path):9} {name}"
+               for path, name in zip(paths, listing[1:])), frames=180)
+        # STOP while a program is loaded does nothing
+        keyboard.type("ls\r")
+        keyboard.press("stop")
+        if (seen := [row for row in console(emu, 180)[0] if row][-len(listing) - 1:]) != [*listing, "#"]:
+            raise TestFailure(f"STOP while ls is loaded prints {seen}")
+    readme = "GeckOS for the NES (drive a:)"
+    if "cat" in programs:
+        if readme not in "".join(output("cat readme", frames=120)):
+            raise TestFailure("cat readme did not print the readme")
+        if ram_size(rom) != 32768 or len(shells) == 1:
+            expect("cat readme | cat", "cat readme | cat", readme, frames=240)
+        elif output("cat readme | cat", frames=240)[-1] != " ?":    # no task is left for the second program
             raise TestFailure("a pipe without a free task shows no error")
-    if ram_size(rom) >= 65536:
-        # lsh spans banks 3 and 4, and runs ps as a child task
-        keyboard.type("lsh\r")
+    # All that are included have to start
+    for name, command, answer in (
+            ("ps", "ps", "fsrom"), ("rm", "rm readme", "WRITE PROTECTED"), ("mv", "mv readme x", "WRITE PROTECTED"),
+            ("cp", "cp readme a:x", "WRITE PROTECTED"), ("kill", "a:kill 5", "Illegal PID"), ("more", "more readme", readme),
+            ("wc", "wc readme", "1 6 30 readme"), ("hexdump", "hexdump readme", "0000 4765636B"),
+            ("lsmem", "lsmem", f"0:{['1C', '2A'][len(shells) - 1]} lsmem")):
+        if (answer in " ".join(output(command, frames=180))) != (name in programs):
+            raise TestFailure(f"{command!r} does not fit to the features {features}")
+    if "edit" in programs:
+        keyboard.type("edit readme\r")
+        if not console(emu, 240)[0][-1].endswith("F1 help"):
+            raise TestFailure("edit does not start")
+        keyboard.press("f7")
+        console(emu, 60)
+    for name, command, answer, end in (("lsh", *(("ps", "lsh") if "ps" in programs else ("pwd", "a:")), "exit"), ("lmon", "r", "NV1BDIZC", "x")):
+        if name not in programs:
+            continue
+        # lsh is in two banks of the ROM, and runs ps as a child task
+        keyboard.type(name + "\r")
         console(emu, 240)
-        keyboard.type("ps\r")
-        if "lsh" not in " ".join(console(emu, 240)[0]):
-            raise TestFailure("lsh did not run ps")
-        keyboard.type("exit\r")
+        keyboard.type(command + "\r")
+        if answer not in " ".join(console(emu, 240)[0]):
+            raise TestFailure(f"{command} does not work in {name}")
+        keyboard.type(end + "\r")
         console(emu, 120)
         tasks(1)
-    for parameters, background, text in COLORS:
-        output(f"color {parameters}", frames=120)
-        if (seen := palette(emu)) != [background, text, text, text]:
-            raise TestFailure(f"color {parameters} sets {bytes(seen).hex(' ')}")
-    for parameters in ("", "x", "amber x", "0d", "40", "127", "27 27", "27 0f 1"):
-        if "Usage: color NAME" not in output(f"color {parameters}".strip(), frames=120):
-            raise TestFailure(f"color {parameters} prints no usage")
-        if palette(emu) != [0x0F, 0x27, 0x27, 0x27]:
-            raise TestFailure(f"color {parameters} changes the colors")
-    if ram_size(rom) < 65536:       # there is no drive b:
+    if "color" in programs:
+        for parameters, background, text in COLORS:
+            output(f"color {parameters}", frames=120)
+            if (seen := palette(emu)) != [background, text, text, text]:
+                raise TestFailure(f"color {parameters} sets {bytes(seen).hex(' ')}")
+        for parameters in ("", "x", "amber x", "0d", "40", "127", "27 27", "27 0f 1"):
+            if "Usage: color NAME" not in output(f"color {parameters}".strip(), frames=120):
+                raise TestFailure(f"color {parameters} prints no usage")
+            if palette(emu) != [0x0F, 0x27, 0x27, 0x27]:
+                raise TestFailure(f"color {parameters} changes the colors")
+    if "disk" in features:
+        size = RamDisk(ram_size(rom), limit=disk_limit).blocks * 256
+        expect("copy readme b:x", "copy readme b:x")
+        if f"{size - 256} " not in " ".join(seen := output("dir b:")) + " ":
+            raise TestFailure(f"dir b: prints {seen}, expected {size - 256} free bytes")
+        expect("del b:x", "del b:x")
+    else:
         for command in ("dir b:", "ls > b:x", "copy readme b:x", "del b:x"):
             if not output(command, frames=120)[-1].endswith(" ?"):
                 raise TestFailure(f"{command} works without a drive b:")
@@ -330,14 +364,22 @@ def run_geckos(emu, rom):
     output("frestr " + streams[-1].split("=")[-1])
 
     keyboard.press("f8")
-    expect(None, *title)
-    tasks(2)
+    if len(shells) == 2:
+        expect(None, *title)
+        tasks(2)
+    else:
+        if any(rows := console(emu)[0]):
+            raise TestFailure(f"without a second shell, its screen shows {rows}")
+        keyboard.press("f8")
     for _ in range(10):
         output("logoff")
-    tasks(2)
-    keyboard.press("f8")
-    tasks(1)
-    return "two shells, fsrom, ls, cat, ps, color" + (", lsh" if ram_size(rom) >= 65536 else "") + free_stacks(emu)
+    tasks(len(shells))
+    if len(shells) == 2:
+        keyboard.press("f8")
+        tasks(1)
+    return (f"{len(shells)} shell{'s'[:len(shells) - 1]}, " +
+            (f"drive b: with {size // 1024} KB, " if "disk" in features else "") +
+            (" ".join(programs) or "no programs") + free_stacks(emu))
 
 
 class Shell:
